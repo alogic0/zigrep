@@ -70,9 +70,20 @@ pub fn main() !void {
     var stdout_buffer: [4096]u8 = undefined;
     var stdout_writer = std.fs.File.stdout().writer(&stdout_buffer);
     const stdout = &stdout_writer.interface;
+    var stderr_buffer: [1024]u8 = undefined;
+    var stderr_writer = std.fs.File.stderr().writer(&stderr_buffer);
+    const stderr = &stderr_writer.interface;
+
+    const synthetic_slice = syntheticCasesForMode(synthetic_cases, mode);
+    const corpus_slice = corpusCasesForMode(corpus_cases, mode);
+    const output_slice = outputCasesForMode(output_cases, mode);
+    const total_cases = synthetic_slice.len + corpus_slice.len + output_slice.len;
+    var case_index: usize = 0;
 
     try stdout.print("kind,name,iterations,total_ns,ns_per_iter,matched,files,bytes\n", .{});
-    for (syntheticCasesForMode(synthetic_cases, mode)) |bench_case| {
+    for (synthetic_slice) |bench_case| {
+        case_index += 1;
+        try writeProgress(stderr, case_index, total_cases, "synthetic", bench_case.name);
         const result = try runSyntheticCase(allocator, bench_case);
         try stdout.print("synthetic,{s},{d},{d},{d},{},{d},{d}\n", .{
             bench_case.name,
@@ -83,8 +94,11 @@ pub fn main() !void {
             result.files,
             result.bytes,
         });
+        try stdout.flush();
     }
-    for (corpusCasesForMode(corpus_cases, mode)) |bench_case| {
+    for (corpus_slice) |bench_case| {
+        case_index += 1;
+        try writeProgress(stderr, case_index, total_cases, "corpus", bench_case.name);
         const result = try runCorpusCase(allocator, bench_case);
         try stdout.print("corpus,{s},{d},{d},{d},{},{d},{d}\n", .{
             bench_case.name,
@@ -95,8 +109,11 @@ pub fn main() !void {
             result.files,
             result.bytes,
         });
+        try stdout.flush();
     }
-    for (outputCasesForMode(output_cases, mode)) |bench_case| {
+    for (output_slice) |bench_case| {
+        case_index += 1;
+        try writeProgress(stderr, case_index, total_cases, "output", bench_case.name);
         const result = try runOutputCase(allocator, bench_case);
         try stdout.print("output,{s},{d},{d},{d},{},{d},{d}\n", .{
             bench_case.name,
@@ -107,8 +124,20 @@ pub fn main() !void {
             result.files,
             result.bytes,
         });
+        try stdout.flush();
     }
     try stdout.flush();
+}
+
+fn writeProgress(
+    stderr: *std.Io.Writer,
+    current: usize,
+    total: usize,
+    kind: []const u8,
+    name: []const u8,
+) !void {
+    try stderr.print("running {d}/{d}: {s},{s}\n", .{ current, total, kind, name });
+    try stderr.flush();
 }
 
 fn parseBenchMode() BenchMode {
