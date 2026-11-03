@@ -32,6 +32,9 @@ Checks cover Debug and ReleaseSafe, with the SIMD option both off and on. The
 CLI's tests no longer count dependency-internal tests: those run separately in
 the provider on both qualified compilers. The benchmark smoke remains a smoke
 check, not evidence of a performance gain.
+An actual test/install build also passes with empty local and global caches;
+direct `zig fetch` uses an archive path, while the manifest retains a relative
+`file:` URL. The final provider archive corrects those installation instructions.
 
 The comparison also records existing misses for `^[a-z]+$` against a line inside
 a multi-line file, `^two$` on CRLF input and `^$` on an empty line. Those misses

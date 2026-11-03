@@ -33,8 +33,8 @@
     // internet connectivity.
     .dependencies = .{
         .regex = .{
-            .url = "file:vendor/zig-regex-38c696fa85cc35590590cb7b32685b5da2fce735.tar.gz",
-            .hash = "regex-0.2.0-ez7ctz25DgAKfGSJvap5LrQPUGRLKZX4_8FTxcWEt5Ng",
+            .url = "file:vendor/zig-regex-65e304effed8e58e5ca09a39104f8c24e28fc312.tar.gz",
+            .hash = "regex-0.2.0-ez7ct8y7DgDqflioZeuO-GIXrcWzCcZaEHg4toprit2r",
         },
         // See `zig fetch --save <url>` for a command-line interface for adding dependencies.
         //.example = .{
