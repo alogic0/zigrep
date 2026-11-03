@@ -5,7 +5,8 @@ engine and a small ripgrep-style CLI.
 
 ## Requirements
 
-- Zig 0.15.2 or compatible 0.15.x toolchain
+- Zig 0.15.2, pinned in `.zigversion`. The shared regex core also supports
+  Zig 0.17.0; this CLI retains its 0.15.2 IO and process APIs.
 
 ## Build
 
@@ -28,6 +29,14 @@ Run the full test suite:
 ```bash
 zig build test
 ```
+
+The regex dependency is a checked-in, hash-pinned source archive; builds need no
+runtime download. See [vendor/README.md](vendor/README.md) for provenance and
+[docs/shared-regex.md](docs/shared-regex.md) for the migration and matching fixes.
+Dependency tests are separate from the CLI tests.
+
+The optional literal SIMD prefilter remains available with
+`zig build test -Dsimd_prefilter=true` and defaults to off.
 
 Run the benchmark harness:
 

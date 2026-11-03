@@ -1,5 +1,6 @@
 const std = @import("std");
-const regex = @import("../regex/root.zig");
+const regex = @import("regex");
+const build_options = @import("build_options");
 const report_mod = @import("report.zig");
 const io = @import("io.zig");
 
@@ -153,6 +154,7 @@ pub const Searcher = struct {
             .program = try regex.Nfa.compile(allocator, hir, .{
                 .multiline = options.multiline,
                 .multiline_dotall = options.multiline_dotall,
+                .simd_prefilter = build_options.simd_prefilter,
             }),
             .capture_names = try dupCaptureNames(allocator, hir.capture_names),
             // Case-folded patterns stay on the general VM path until planner
@@ -2747,7 +2749,6 @@ test "Searcher handles Unicode properties in UTF-8 and raw-byte paths" {
     var unassigned = try Searcher.init(testing.allocator, "\\p{Cn}+", .{});
     defer unassigned.deinit();
     try testing.expect((try unassigned.reportFirstMatch("sample.txt", "\xCD\xB8")) != null);
-
 }
 
 test "Searcher handles Unicode property items inside character classes" {
@@ -3375,8 +3376,7 @@ test "reportFirstMatch stays aligned across buffered and mmap file reads" {
 
     try tmp.dir.writeFile(.{
         .sub_path = "sample.txt",
-        .data =
-            "first line\n" ++
+        .data = "first line\n" ++
             "second line\n" ++
             "late needle here\n",
     });

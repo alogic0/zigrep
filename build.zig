@@ -7,7 +7,7 @@ const std = @import("std");
 // build runner to parallelize the build automatically (and the cache system to
 // know when a step doesn't need to be re-run).
 pub fn build(b: *std.Build) void {
-const app_version = "0.3.11";
+    const app_version = "0.3.12";
     // Standard target options allow the person running `zig build` to choose
     // what target to build for. Here we do not override the defaults, which
     // means any target is allowed, and the default is native. Other options
@@ -17,10 +17,12 @@ const app_version = "0.3.11";
     // between Debug, ReleaseSafe, ReleaseFast, and ReleaseSmall. Here we do not
     // set a preferred release mode, allowing the user to decide how to optimize.
     const optimize = b.standardOptimizeOption(.{});
+    const regex_dependency = b.dependency("regex", .{ .target = target, .optimize = optimize });
     const simd_prefilter = b.option(bool, "simd_prefilter", "Enable optional SIMD-style literal prefilter scanning") orelse false;
     const build_options = b.addOptions();
     build_options.addOption(bool, "simd_prefilter", simd_prefilter);
     build_options.addOption([]const u8, "app_version", app_version);
+    const build_options_module = build_options.createModule();
     // It's also possible to define more custom flags to toggle optional features
     // of this build script using `b.option()`. All defined flags (including
     // target and optimize options) will be listed when running `zig build --help`
@@ -44,14 +46,17 @@ const app_version = "0.3.11";
         // Later on we'll use this module as the root module of a test executable
         // which requires us to specify a target.
         .target = target,
+        .optimize = optimize,
         .imports = &.{
-            .{ .name = "build_options", .module = build_options.createModule() },
+            .{ .name = "regex", .module = regex_dependency.module("regex") },
+            .{ .name = "build_options", .module = build_options_module },
         },
     });
 
     const cli_entry_mod = b.addModule("cli_entry", .{
         .root_source_file = b.path("src/cli_entry.zig"),
         .target = target,
+        .optimize = optimize,
         .imports = &.{
             .{ .name = "zigrep", .module = mod },
         },
@@ -108,7 +113,7 @@ const app_version = "0.3.11";
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "zigrep", .module = mod },
-                .{ .name = "build_options", .module = build_options.createModule() },
+                .{ .name = "build_options", .module = build_options_module },
             },
         }),
     });

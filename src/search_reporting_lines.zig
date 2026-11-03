@@ -2,7 +2,7 @@ const std = @import("std");
 const zigrep = struct {
     pub const search = @import("search/root.zig");
 };
-const regex = @import("regex/root.zig");
+const regex = @import("regex");
 const command = @import("command.zig");
 const search_output = @import("search_output.zig");
 const search_reporting_multiline = @import("search_reporting_multiline.zig");

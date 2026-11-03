@@ -8,6 +8,54 @@ fn setFileTimes(dir: std.fs.Dir, sub_path: []const u8, atime_ns: i128, mtime_ns:
     try file.updateTimes(atime_ns, mtime_ns);
 }
 
+test "runCli preserves greedy priority through shared regex matching and replacement" {
+    const testing = std.testing;
+    const Case = struct {
+        args: []const []const u8,
+        input: []const u8,
+        output: []const u8,
+    };
+    const cases = [_]Case{
+        .{
+            .args = &.{ "zigrep", "--no-config", "--no-filename", "-o", "a+" },
+            .input = "aaa\nababa\n",
+            .output = "aaa\na\na\na\n",
+        },
+        .{
+            .args = &.{ "zigrep", "--no-config", "--no-filename", "-o", "(a+)" },
+            .input = "aaa\nababa\n",
+            .output = "aaa\na\na\na\n",
+        },
+        .{
+            .args = &.{ "zigrep", "--no-config", "--no-filename", "-o", "a+?" },
+            .input = "aaa\nababa\n",
+            .output = "a\na\na\na\na\na\n",
+        },
+        .{
+            .args = &.{ "zigrep", "--no-config", "--no-filename", "-o", "\\p{Greek}+" },
+            .input = "Σσ σ\n",
+            .output = "Σσ\nσ\n",
+        },
+        .{
+            .args = &.{ "zigrep", "--no-config", "--no-filename", "--text", "-o", "bad:.+" },
+            .input = "bad:\xffneedle\xfe\nok needle\n",
+            .output = "bad:\\xFFneedle\\xFE\n",
+        },
+        .{
+            .args = &.{ "zigrep", "--no-config", "--no-filename", "--replace", "X", "a+" },
+            .input = "aaa\nababa\n",
+            .output = "X\nXbXbX\n",
+        },
+    };
+    for (cases) |case| {
+        const run = try cli_test_support.runCliCapturedWithStdin(testing.allocator, case.args, case.input);
+        defer run.deinit(testing.allocator);
+        try testing.expectEqual(@as(u8, 0), run.exit_code);
+        try testing.expectEqualStrings(case.output, run.stdout);
+        try testing.expectEqualStrings("", run.stderr);
+    }
+}
+
 test "runCli reports matches and skips binary files by default" {
     const testing = std.testing;
 
@@ -339,8 +387,7 @@ test "runCli repeated fixed-string explicit patterns handle import literals and 
 
     try tmp.dir.writeFile(.{
         .sub_path = "sample.txt",
-        .data =
-            "@import(\"search/root.zig\")\n" ++
+        .data = "@import(\"search/root.zig\")\n" ++
             "-dash literal\n" ++
             "@import(\"search/other.zig\")\n",
     });
@@ -883,8 +930,7 @@ test "runCli ignore-case matches Unicode literal folding cases" {
 
     try tmp.dir.writeFile(.{
         .sub_path = "sample.txt",
-        .data =
-            "ς\n" ++
+        .data = "ς\n" ++
             "ÉCLAIR\n",
     });
 
@@ -910,8 +956,7 @@ test "runCli ignore-case matches Unicode class folding cases" {
 
     try tmp.dir.writeFile(.{
         .sub_path = "sample.txt",
-        .data =
-            "ςσσ\n" ++
+        .data = "ςσσ\n" ++
             "Éé\n",
     });
 
@@ -937,8 +982,7 @@ test "runCli ignore-case folds case-related Unicode properties" {
 
     try tmp.dir.writeFile(.{
         .sub_path = "sample.txt",
-        .data =
-            "É\n" ++
+        .data = "É\n" ++
             "ς\n" ++
             "中\n",
     });
@@ -1151,14 +1195,12 @@ test "runCli config file prepends default flags" {
 
     try tmp.dir.writeFile(.{
         .sub_path = "zigrep.conf",
-        .data =
-            "--count\n" ++
+        .data = "--count\n" ++
             "--ignore-case\n",
     });
     try tmp.dir.writeFile(.{
         .sub_path = "sample.txt",
-        .data =
-            "Needle one\n" ++
+        .data = "Needle one\n" ++
             "needle two\n" ++
             "miss\n",
     });

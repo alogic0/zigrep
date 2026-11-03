@@ -1,5 +1,5 @@
 const std = @import("std");
-const regex_mod = @import("regex/root.zig");
+const regex_mod = @import("regex");
 const build_options = @import("build_options");
 
 // App-facing root surface.
