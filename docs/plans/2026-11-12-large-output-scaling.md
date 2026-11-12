@@ -47,3 +47,9 @@ Parent task evidence is retained under
 `/home/oleg/prog/z_llvm/local-state/retirements/retention-inventory-20261112/`.
 The complete inventory is compressed there; native tests should synthesize
 equivalent ordinary JSONL records rather than depend on that private path.
+
+Completed in 0.3.15. Offset-aware matching removes repeated ASCII suffix
+classification; a monotonic line cursor removes prefix rescanning; complete
+case-sensitive literal plans search bytes directly. The default ReleaseFast
+build completes the original full-inventory sparse query in 3.33 seconds with
+44,304 expected records. See [validation results](../output-scaling-20261112.md).

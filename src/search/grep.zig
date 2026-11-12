@@ -224,6 +224,7 @@ pub const Searcher = struct {
     ) anyerror!bool {
         var offset: usize = 0;
         var matched = false;
+        var line_cursor: report_mod.LineCursor = .{};
 
         while (offset <= haystack.len) {
             const result = (try self.firstMatchFrom(haystack, offset)) orelse break;
@@ -231,7 +232,7 @@ pub const Searcher = struct {
 
             // A terminating newline does not create another input line.
             if (haystack.len == 0 or (result.match.span.start.? == haystack.len and haystack[haystack.len - 1] == '\n')) break;
-            const report = buildReport(path, haystack, result.match.span);
+            const report = buildReportWithLineInfo(path, haystack, result.match.span, line_cursor.derive(haystack, result.match.span.start.?));
             try emit(context, report);
             matched = true;
 
@@ -252,11 +253,12 @@ pub const Searcher = struct {
     ) anyerror!bool {
         var iterator: MatchIterator = .{ .searcher = self, .haystack = haystack };
         var matched = false;
+        var line_cursor: report_mod.LineCursor = .{};
 
         while (try iterator.next()) |match| {
             defer match.deinit(self.allocator);
 
-            const report = buildReport(path, haystack, match.span);
+            const report = buildReportWithLineInfo(path, haystack, match.span, line_cursor.derive(haystack, match.span.start.?));
             try emit(context, report);
             matched = true;
         }
@@ -273,12 +275,13 @@ pub const Searcher = struct {
     ) anyerror!bool {
         var iterator: MatchIterator = .{ .searcher = self, .haystack = haystack };
         var matched = false;
+        var line_cursor: report_mod.LineCursor = .{};
 
         while (try iterator.next()) |match| {
             defer match.deinit(self.allocator);
 
             try emit(context, .{
-                .report = buildReport(path, haystack, match.span),
+                .report = buildReportWithLineInfo(path, haystack, match.span, line_cursor.derive(haystack, match.span.start.?)),
                 .groups = match.groups,
             });
             matched = true;
@@ -381,16 +384,29 @@ pub const Searcher = struct {
     fn firstMatchFrom(self: *Searcher, haystack: []const u8, offset: usize) SearchError!?FirstMatchResult {
         if (offset > haystack.len) return null;
 
-        // Keep the provider's literal/ASCII fast paths when the pattern cannot
-        // inspect bytes before the start offset. Anchors and boundaries need
-        // the complete haystack to retain their original context.
-        var base: usize = if (self.requires_context) 0 else offset;
-        const found = (if (!self.requires_context)
-            self.engine.firstMatch(self.program, haystack[offset..])
-        else if (offset == 0)
-            self.engine.firstMatch(self.program, haystack)
-        else
-            self.engine.firstMatchFrom(self.program, haystack, offset)) catch |err| switch (err) {
+        // A complete, case-sensitive literal needs no VM transitions or UTF-8
+        // classification. The already-proven byte plan excludes captures,
+        // anchors, case folding and every non-literal operator here.
+        if (self.program.capture_count == 0 and self.byte_plan == .single) {
+            const plan = self.byte_plan.single;
+            if (plan.mode == .contains and plan.terms.len == 1) {
+                const term = plan.terms[0];
+                if (term.min == 1 and term.max == 1 and term.atom == .literal and term.atom.literal.len != 0) {
+                    const literal = term.atom.literal;
+                    const start = std.mem.indexOfPos(u8, haystack, offset, literal) orelse return null;
+                    return .{ .match = .{
+                        .span = .{ .start = start, .end = start + literal.len },
+                        .groups = try self.allocator.alloc(regex.Vm.Capture, 0),
+                    } };
+                }
+            }
+        }
+
+        // The one-shot API classifies the entire remaining haystack as ASCII
+        // on every call. Offset-aware iteration avoids repeated suffix scans
+        // and retains document context for anchors and word boundaries.
+        var base: usize = 0;
+        const found = self.engine.firstMatchFrom(self.program, haystack, offset) catch |err| switch (err) {
             error.InvalidUtf8 => blk: {
                 base = offset;
                 break :blk try self.firstByteMatch(haystack[offset..]);
@@ -661,9 +677,12 @@ fn buildReport(path: []const u8, haystack: []const u8, span: regex.Vm.Capture) M
     std.debug.assert(span.start != null);
     std.debug.assert(span.end != null);
 
+    return buildReportWithLineInfo(path, haystack, span, report_mod.deriveLineInfo(haystack, span.start.?));
+}
+
+fn buildReportWithLineInfo(path: []const u8, haystack: []const u8, span: regex.Vm.Capture, line_info: report_mod.LineInfo) MatchReport {
     const match_start = span.start.?;
     const match_end = span.end.?;
-    const line_info = report_mod.deriveLineInfo(haystack, match_start);
 
     return .{
         .path = path,

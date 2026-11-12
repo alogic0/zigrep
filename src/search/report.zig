@@ -60,8 +60,6 @@ pub fn deriveLineInfo(haystack: []const u8, offset: usize) LineInfo {
     const line_start = findLineStart(haystack, clamped);
     const line_end = findLineEnd(haystack, clamped);
 
-    // The CLI reports matching lines by rescanning from each emitted line, so a
-    // full line index is still not worth the extra complexity yet.
     return .{
         .line_number = countLines(haystack[0..line_start]) + 1,
         .column_number = (clamped - line_start) + 1,
@@ -70,6 +68,45 @@ pub fn deriveLineInfo(haystack: []const u8, offset: usize) LineInfo {
             .end = line_end,
         },
     };
+}
+
+/// Constant-space line lookup for monotonically increasing match offsets.
+/// Each line is scanned once, including when many matches share a long line.
+pub const LineCursor = struct {
+    line_number: usize = 1,
+    line_span: Span = .{ .start = 0, .end = 0 },
+    initialized: bool = false,
+
+    pub fn derive(self: *LineCursor, haystack: []const u8, offset: usize) LineInfo {
+        const clamped = @min(offset, haystack.len);
+        std.debug.assert(clamped >= self.line_span.start);
+        if (!self.initialized) {
+            self.line_span.end = findLineEnd(haystack, 0);
+            self.initialized = true;
+        }
+        while (clamped > self.line_span.end) {
+            self.line_span.start = self.line_span.end + 1;
+            self.line_span.end = findLineEnd(haystack, self.line_span.start);
+            self.line_number += 1;
+        }
+        return .{
+            .line_number = self.line_number,
+            .column_number = clamped - self.line_span.start + 1,
+            .line_span = self.line_span,
+        };
+    }
+};
+
+test "line cursor agrees with independent lookup at every byte boundary" {
+    const fixtures = [_][]const u8{ "", "\n", "a\n", "\n\nlast", "first\r\n\n\xC3\xA9\xfftail", "many matches stay on this line" };
+    for (fixtures) |haystack| {
+        var cursor: LineCursor = .{};
+        for (0..haystack.len + 2) |offset| {
+            const expected = deriveLineInfo(haystack, offset);
+            try std.testing.expectEqualDeep(expected, cursor.derive(haystack, offset));
+            try std.testing.expectEqualDeep(expected, cursor.derive(haystack, offset));
+        }
+    }
 }
 
 pub fn projectMatchToDisplayBlock(haystack: []const u8, line_spans: []const Span, match_span: Span) DisplayBlock {

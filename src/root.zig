@@ -34,4 +34,5 @@ pub fn compile(
 
 test {
     std.testing.refAllDecls(@This());
+    _ = search.report;
 }
