@@ -50,7 +50,16 @@ present. Directory output order is normalized because neither tool promises an
 order without a sort flag. Native tests separately assert exact context and
 match output.
 
-On 2026-11-12, **400/400 fixture replays matched** and `zig build check` passed.
+On 2026-11-12, **400/400 fixture replays matched**. An additional **112/112
+searches against surviving original files matched** using ReleaseSafe with the
+SIMD prefilter enabled. That pass selected explicit existing regular-file
+inputs no larger than 256 KiB each, without shell wildcard expansion or live
+pipeline producers, and used a five-second subprocess deadline.
+
+`zig build check` passed all 276 tests. `zig build test test-cli bench-smoke
+-Doptimize=ReleaseSafe -Dsimd_prefilter=true` passed all 269 selected tests and
+the four benchmark smoke cases. Debug builds can exceed the short replay
+deadline on larger regex searches; use an optimized build for those workloads.
 
 The permanent regressions are in `tools/rg_compat_tests.zig` and run through
 `zig build test-cli` and `zig build check`. They cover parsing, pattern files,
