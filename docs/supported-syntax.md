@@ -46,6 +46,11 @@ Character classes support:
 - Literal members: `[abc]`
 - Ranges: `[a-zA-Z0-9]`
 - Negation in the leading position: `[^0-9]`
+- POSIX ASCII classes inside brackets: `[:alnum:]`, `[:alpha:]`, `[:ascii:]`,
+  `[:blank:]`, `[:cntrl:]`, `[:digit:]`, `[:graph:]`, `[:lower:]`, `[:print:]`,
+  `[:punct:]`, `[:space:]`, `[:upper:]`, `[:word:]`, and `[:xdigit:]`.
+  Examples include `[[:digit:]]` and `[^"[:space:]]`. Named negated forms
+  such as `[:^space:]` are not implemented; use `[^[:space:]]` instead.
 - Literal `]`, `-`, and `^` when used in non-special positions or escaped
 - Class-set operators inside bracket classes:
   - subtraction like `[\w--\p{ASCII}]`
@@ -259,6 +264,8 @@ Code-search note:
 - an empty pattern file matches nothing, while a blank pattern line matches every input line
 - `^` and `$` refer to line boundaries by default; scoped `(?-m:...)` keeps absolute-anchor semantics
 - `--files` lists candidate files after traversal, ignore filtering, glob filtering, hidden-file policy, symlink policy, and type filtering
+- unsorted file listings stream results during traversal and return `1` when no
+  files qualify; a closed output pipe (for example, after `head`) ends quietly
 
 `--files` note:
 
@@ -397,7 +404,8 @@ Practical guidance:
 
 `--glob` note:
 
-- `-g GLOB` or `--glob GLOB` filters searched file paths relative to each root path
+- `-g GLOB` or `--glob GLOB` filters discovered file paths relative to the
+  invocation directory; explicit file arguments bypass traversal filters
 - `--iglob GLOB` applies the same filtering but matches ASCII case-insensitively
 - repeated `-g` flags are allowed
 - repeated `--iglob` flags are allowed
@@ -405,6 +413,12 @@ Practical guidance:
 - a plain glob like `*.zig` includes matching paths
 - a bang-prefixed glob like `!main.zig` excludes matching paths
 - if any positive globs are present, `zigrep` treats them as an allow-list
+- patterns without `/` match basenames, not arbitrary parent directory names
+- `*` and `?` do not cross `/`; `**/` matches zero or more directory levels;
+  backslash escapes a literal glob character
+- later matching rules take precedence, and excluded directories are pruned
+- a positive glob can include a hidden or ignored file, but cannot reach into a
+  parent directory that has already been excluded
 
 File type note:
 
@@ -419,6 +433,9 @@ Ignore-control note:
 
 - by default, `zigrep` applies the current small internal `.gitignore`-subset matcher
 - it loads `.gitignore` from the searched root and, unless disabled, parent directories too
+- directory-only rules prune matching child directories; an explicitly supplied
+  search root remains searchable even when an ancestor rule excludes it
+- nested `.gitignore` discovery and the full gitignore grammar remain unsupported
 - `--ignore-file PATH` adds extra ignore rules from `PATH`
 - `--no-ignore` disables all ignore filtering
 - `--no-ignore-vcs` disables `.gitignore` loading but still allows explicit `--ignore-file` rules
@@ -495,7 +512,8 @@ Status and warning note:
 
 - exit code `0` means at least one match was found
 - exit code `1` means no matches were found
-- exit code `2` means a fatal CLI or runtime error stopped the search
+- exit code `2` means a CLI or runtime error occurred; a missing input path is
+  diagnosed while the remaining explicit paths are still searched
 - non-fatal file and directory skips remain warnings on stderr and do not change the grep-style `0` or `1` result
 - `--stats` now includes `warnings_emitted` alongside the existing search counters
 - compressed-input and preprocessor skips use readable warning text instead of raw internal error names

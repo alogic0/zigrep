@@ -14,6 +14,9 @@ pub const Rule = struct {
 pub const MatchInput = struct {
     path: []const u8,
     is_directory: bool = false,
+    // Walkers prune parents themselves; an explicitly supplied root must not
+    // inherit exclusions from directories above that root.
+    match_ancestors: bool = true,
 };
 
 pub const IgnoreMatcher = struct {
@@ -33,7 +36,7 @@ pub const IgnoreMatcher = struct {
         var matched_any = false;
         for (self.rules) |rule| {
             if (rule.directory_only and !input.is_directory) continue;
-            if (!matchesRule(rule, input.path)) continue;
+            if (!matchesRule(rule, input.path, input.match_ancestors)) continue;
             matched_any = true;
             ignored = !rule.negated;
         }
@@ -86,8 +89,10 @@ pub fn compile(allocator: std.mem.Allocator, contents: []const u8) !IgnoreMatche
     return .{ .rules = try rules.toOwnedSlice(allocator) };
 }
 
-fn matchesRule(rule: Rule, path: []const u8) bool {
+fn matchesRule(rule: Rule, path: []const u8, match_ancestors: bool) bool {
     if (rule.anchored) return globMatch(rule.pattern, path);
+
+    if (!match_ancestors) return @import("glob.zig").matchesPathPattern(rule.pattern, path, false);
 
     if (globMatch(rule.pattern, path)) return true;
 

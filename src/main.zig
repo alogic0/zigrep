@@ -17,12 +17,23 @@ pub fn main(init: std.process.Init) !void {
     const stderr = &stderr_writer.interface;
 
     const exit_code = cli_entry.runCli(io, environ, allocator, stdout, stderr, argv) catch |err| {
+        if (err == error.WriteFailed) {
+            if (stdout_writer.err) |write_err| {
+                if (write_err == error.BrokenPipe) return;
+            }
+        }
+        stdout.flush() catch {};
         try cli_entry.writeFatalError(stderr, argv[0], err);
         try stderr.flush();
         std.process.exit(2);
     };
 
-    try stdout.flush();
+    stdout.flush() catch |err| {
+        if (stdout_writer.err) |write_err| {
+            if (write_err == error.BrokenPipe) return;
+        }
+        return err;
+    };
     try stderr.flush();
     if (exit_code != 0) std.process.exit(exit_code);
 }

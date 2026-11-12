@@ -98,8 +98,19 @@ pub fn searchPath(
         }
     };
 
+    const loaded_ignores = try search_filtering.loadIgnoreMatchers(io, allocator, root_path, options);
+    defer search_filtering.deinitLoadedIgnores(allocator, loaded_ignores);
+    const directory_filter: search_filtering.DirectoryFilter = .{
+        .io = io,
+        .allocator = allocator,
+        .loaded_ignores = loaded_ignores,
+        .globs = traversal.globs,
+    };
+
     const entries = try zigrep.search.walk.collectFilesWithWarnings(io, allocator, root_path, .{
         .strip_dot_prefix = traversal.used_default_path,
+        .globs = traversal.globs,
+        .directory_filter = directory_filter.walkFilter(),
         .include_hidden = traversal.include_hidden,
         .follow_symlinks = traversal.follow_symlinks,
         .max_depth = traversal.max_depth,
@@ -108,9 +119,6 @@ pub fn searchPath(
         for (entries) |entry| entry.deinit(allocator);
         allocator.free(entries);
     }
-
-    const loaded_ignores = try search_filtering.loadIgnoreMatchers(io, allocator, root_path, options);
-    defer search_filtering.deinitLoadedIgnores(allocator, loaded_ignores);
 
     const filtered_entries = try search_filtering.filterEntries(
         io,
@@ -162,9 +170,15 @@ pub fn listPathFiles(
 
     const loaded_ignores = try search_filtering.loadIgnoreMatchers(io, allocator, root_path, options);
     defer search_filtering.deinitLoadedIgnores(allocator, loaded_ignores);
+    const directory_filter: search_filtering.DirectoryFilter = .{
+        .io = io,
+        .allocator = allocator,
+        .loaded_ignores = loaded_ignores,
+        .globs = traversal.globs,
+    };
 
-    if (reporting.quiet and traversal.sort_mode == .none) {
-        const QuietVisitor = struct {
+    if (traversal.sort_mode == .none) {
+        const StreamingVisitor = struct {
             io: std.Io,
             allocator: std.mem.Allocator,
             root_path: []const u8,
@@ -172,6 +186,9 @@ pub fn listPathFiles(
             loaded_ignores: []const search_filtering.LoadedIgnore,
             type_matcher: zigrep.search.types.Matcher,
             listed: *usize,
+            stdout: *std.Io.Writer,
+            output: command.OutputOptions,
+            quiet: bool,
 
             pub fn visit(self: @This(), entry: zigrep.search.walk.Entry) !void {
                 defer entry.deinit(self.allocator);
@@ -187,17 +204,20 @@ pub fn listPathFiles(
                     self.traversal.exclude_types,
                 )) return;
                 self.listed.* += 1;
-                return error.StopWalk;
+                if (self.quiet) return error.StopWalk;
+                try search_output.writePathResult(self.stdout, entry.path, self.output);
             }
         };
 
         var listed: usize = 0;
         zigrep.search.walk.walk(io, allocator, root_path, .{
             .strip_dot_prefix = traversal.used_default_path,
+            .globs = traversal.globs,
+            .directory_filter = directory_filter.walkFilter(),
             .include_hidden = traversal.include_hidden,
             .follow_symlinks = traversal.follow_symlinks,
             .max_depth = traversal.max_depth,
-        }, QuietVisitor{
+        }, StreamingVisitor{
             .io = io,
             .allocator = allocator,
             .root_path = root_path,
@@ -205,6 +225,9 @@ pub fn listPathFiles(
             .loaded_ignores = loaded_ignores,
             .type_matcher = type_matcher,
             .listed = &listed,
+            .stdout = stdout,
+            .output = reporting.output,
+            .quiet = reporting.quiet,
         }, TraversalWarningHandler{ .writer = stderr, .count = &traversal_warning_count }) catch |err| switch (err) {
             error.StopWalk => {},
             else => return err,
@@ -214,6 +237,8 @@ pub fn listPathFiles(
 
     const entries = try zigrep.search.walk.collectFilesWithWarnings(io, allocator, root_path, .{
         .strip_dot_prefix = traversal.used_default_path,
+        .globs = traversal.globs,
+        .directory_filter = directory_filter.walkFilter(),
         .include_hidden = traversal.include_hidden,
         .follow_symlinks = traversal.follow_symlinks,
         .max_depth = traversal.max_depth,

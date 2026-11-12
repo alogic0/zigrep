@@ -1,4 +1,5 @@
 const std = @import("std");
+const glob = @import("glob.zig");
 
 pub const WalkOptions = struct {
     threads: usize = 0,
@@ -6,6 +7,14 @@ pub const WalkOptions = struct {
     include_hidden: bool = false,
     follow_symlinks: bool = false,
     strip_dot_prefix: bool = false,
+    globs: []const glob.GlobSpec = &.{},
+    glob_cwd: []const u8 = "",
+    directory_filter: ?DirectoryFilter = null,
+};
+
+pub const DirectoryFilter = struct {
+    context: *const anyopaque,
+    allows: *const fn (*const anyopaque, []const u8) WalkError!bool,
 };
 
 pub const EntryKind = enum {
@@ -31,6 +40,7 @@ pub const Entry = struct {
 pub const WalkError = error{
     OutOfMemory,
     StopWalk,
+    WriteFailed,
 } || std.process.CurrentPathAllocError || std.Io.Dir.OpenError || std.Io.Dir.StatFileError || std.Io.Dir.AccessError || std.Io.Dir.Iterator.Error || std.Io.Dir.RealPathFileAllocError;
 
 // Keep the sentinel-bearing allocation in the value; hash-map keys erase it.
@@ -80,6 +90,10 @@ pub fn walk(
 ) WalkError!void {
     var visited_dirs: VisitedDirs = .empty;
     defer deinitVisitedDirs(allocator, &visited_dirs);
+    const cwd = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(cwd);
+    var effective_options = options;
+    effective_options.glob_cwd = cwd;
 
     const root_kind = try classifyPath(io, root_path);
     switch (root_kind) {
@@ -95,9 +109,9 @@ pub fn walk(
                 .changed_ns = stat.ctime.nanoseconds,
             });
         },
-        .directory => try walkDir(io, allocator, root_path, options, 0, false, &visited_dirs, visitor, warning_handler),
+        .directory => try walkDir(io, allocator, root_path, effective_options, 0, false, &visited_dirs, visitor, warning_handler),
         .symlink => if (options.follow_symlinks) {
-            try walkFollowedPath(io, allocator, root_path, options, 0, false, &visited_dirs, visitor, warning_handler);
+            try walkFollowedPath(io, allocator, root_path, effective_options, 0, false, &visited_dirs, visitor, warning_handler);
         },
         .other => {},
     }
@@ -145,13 +159,15 @@ fn walkDir(
 
     var iter = dir.iterate();
     while (try iter.next(io)) |child| {
-        if (!options.include_hidden and isHidden(child.name)) continue;
-
         const child_path = if (options.strip_dot_prefix and std.mem.eql(u8, dir_path, "."))
             try allocator.dupe(u8, child.name)
         else
             try std.fs.path.join(allocator, &.{ dir_path, child.name });
         defer allocator.free(child_path);
+
+        const relative = glob.relativePath(options.glob_cwd, child_path);
+        if (!options.include_hidden and isHidden(child.name) and !glob.explicitlyAllows(options.globs, relative)) continue;
+        if (child.kind == .directory and !glob.allowsDirectory(options.globs, relative)) continue;
 
         const child_depth = depth + 1;
         const kind = entryKind(child.kind);
@@ -176,6 +192,9 @@ fn walkDir(
                 });
             },
             .directory => {
+                if (options.directory_filter) |filter| {
+                    if (!try filter.allows(filter.context, child_path)) continue;
+                }
                 if (options.max_depth) |max_depth| {
                     if (child_depth > max_depth) continue;
                 }
@@ -229,6 +248,13 @@ fn walkFollowedPath(
             });
         },
         .directory => {
+            if (allow_warn_skip) {
+                const relative = glob.relativePath(options.glob_cwd, path);
+                if (!glob.allowsDirectory(options.globs, relative)) return;
+                if (options.directory_filter) |filter| {
+                    if (!try filter.allows(filter.context, path)) return;
+                }
+            }
             if (options.max_depth) |max_depth| {
                 if (depth > max_depth) return;
             }

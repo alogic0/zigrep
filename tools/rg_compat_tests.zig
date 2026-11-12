@@ -86,3 +86,108 @@ test "session anchored patterns search every line and preserve boundaries in mat
     try t.expectClean(try ctx.cliInput(&.{ "-o", "^a|b" }, "ababa\n"), 0, "a\nb\nb\n");
     try t.expectClean(try ctx.cliInput(&.{ "-o", "\\bfoo" }, "foofoo foo\n"), 0, "foo\nfoo\n");
 }
+
+test "session globs use basenames cwd paths recursive exclusions and rule order" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    for ([_][]const u8{ "src/a.zig", "src/b.txt", "src/deep/c.zig", "source-dir/data.txt", "source.zig", "vendor/root.zig", "nested/vendor/deep.zig", ".git/objects/blob", ".hidden.zig" }) |path| {
+        try ctx.write(path, "needle\n");
+    }
+    try t.expectClean(try ctx.cli(&.{ "--files", "-g", "*source*", "--sort", "path" }), 0, "source.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "src", "-g", "src/*.zig" }), 0, "src/a.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", try ctx.path("src"), "-g", "src/*.zig" }), 0, try std.fmt.allocPrint(ctx.allocator(), "{s}/src/a.zig\n", .{ctx.root}));
+    try t.expectClean(try ctx.cli(&.{ "--files", "-uuu", "-g", "!**/vendor/**", "-g", "!**/.git/**", "--sort", "path" }), 0, ".hidden.zig\nsource-dir/data.txt\nsource.zig\nsrc/a.zig\nsrc/b.txt\nsrc/deep/c.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "--hidden", "-g", "!\\.git/**", "-g", ".git/objects/blob" }), 1, "");
+    try t.expectClean(try ctx.cli(&.{ "--files", "src", "-g", "!src/**", "-g", "src/a.zig" }), 0, "src/a.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "src", "-g", "src/a.zig", "-g", "!src/**" }), 1, "");
+    try t.expectClean(try ctx.cli(&.{ "--files", "-g", "*.absent" }), 1, "");
+    try t.expectClean(try ctx.cli(&.{ "--files", "src/a.zig", "-g", "*.txt" }), 0, "src/a.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "needle", "src/a.zig", "-g", "*.txt" }), 0, "needle\n");
+}
+
+test "file globs override hidden and ignored files but preserve ignored directory pruning" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    try ctx.write(".gitignore", "cache/\n*.zig\n");
+    for ([_][]const u8{ "a.zig", ".hidden.zig", "cache/x.zig", "nested/cache/y.zig", "nested/keep.txt" }) |path| {
+        try ctx.write(path, "needle\n");
+    }
+    try t.expectClean(try ctx.cli(&.{ "--files", "--sort", "path" }), 0, "nested/keep.txt\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "-g", "*.zig", "--sort", "path" }), 0, ".hidden.zig\na.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "cache", "-g", "*.zig" }), 0, "cache/x.zig\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "-g", "*.zig", "--no-ignore", "--sort", "path" }), 0, ".hidden.zig\na.zig\ncache/x.zig\nnested/cache/y.zig\n");
+}
+
+test "excluded directories are pruned before attempting to read them" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    try ctx.write("tree/blocked/file.txt", "needle\n");
+    try ctx.write("tree/visible.txt", "needle\n");
+    var blocked = try ctx.temp.dir.openDir(t.io, "tree/blocked", .{ .iterate = true });
+    defer blocked.close(t.io);
+    try blocked.setPermissions(t.io, .fromMode(0));
+    defer blocked.setPermissions(t.io, .fromMode(0o755)) catch {};
+    try t.expectClean(try ctx.cli(&.{ "--files", "tree", "-g", "!**/blocked", "--sort", "path" }), 0, "tree/visible.txt\n");
+    try ctx.write(".gitignore", "blocked/\n");
+    try t.expectClean(try ctx.cli(&.{ "--files", "tree" }), 0, "tree/visible.txt\n");
+    try t.expectClean(try ctx.cli(&.{ "needle", "tree" }), 0, "tree/visible.txt:needle\n");
+}
+
+test "missing input paths retain valid output and report error status" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    try ctx.write("input.txt", "needle\n");
+    for ([_][]const []const u8{
+        &.{ "-n", "needle", "missing", "input.txt" },
+        &.{ "-n", "needle", "input.txt", "missing" },
+    }) |args| {
+        const result = try ctx.cli(args);
+        try t.expect(result, 2, "input.txt:1:needle\n");
+        try testing.expect(std.mem.indexOf(u8, result.stderr, "missing") != null);
+    }
+    const listed = try ctx.cli(&.{ "--files", "missing", "input.txt" });
+    try t.expect(listed, 2, "input.txt\n");
+    try testing.expect(std.mem.indexOf(u8, listed.stderr, "missing") != null);
+}
+
+test "closed output pipes terminate quietly during writing and final flush" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    var large: std.Io.Writer.Allocating = .init(ctx.allocator());
+    defer large.deinit();
+    for (0..1_000) |_| try large.writer.writeAll("needle padding ");
+    try large.writer.writeByte('\n');
+    try ctx.write("large.txt", large.written());
+    for ([_][]const []const u8{ &.{ "--files", "large.txt" }, &.{ "needle", "large.txt" } }) |args| {
+        const errors = try ctx.temp.dir.createFile(t.io, "stderr", .{});
+        defer errors.close(t.io);
+        var spawn = try ctx.spawnOptions(t.options.binary, args);
+        spawn.stdout = .pipe;
+        spawn.stderr = .{ .file = errors };
+        var child = try t.process.Child.spawn(ctx.allocator(), t.io, spawn);
+        defer child.deinit();
+        child.stdout.?.close(t.io);
+        child.stdout = null;
+        try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try child.wait(5_000));
+        try testing.expectEqualStrings("", try ctx.read("stderr"));
+    }
+}
+
+test "session extraction pattern accepts POSIX ASCII classes" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    const pattern = "local-state/validations[^\"[:space:]]*(compiler-combined-Debug-v531|combined-native-v536)[^\"[:space:]]*";
+    const first = "local-state/validations/batch/compiler-combined-Debug-v531/z_llvm";
+    const second = "local-state/validations/combined-native-v536/notes";
+    try t.expectClean(try ctx.cliInput(&.{ "-o", pattern }, "\"" ++ first ++ "\"\n" ++ second ++ "\tother\n"), 0, first ++ "\n" ++ second ++ "\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-o", "[[:space:]]+" }, "a \tb\rc\x0bd\x0ce\n\xc2\xa0"), 0, " \t\n\\x0D\n\\x0B\n\\x0C\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-o", "[^[:space:]]+" }, "a \tb\n\xc2\xa0"), 0, "a\nb\n\xc2\xa0\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-o", "[^x]+" }, "a\nb\n"), 0, "a\nb\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-o", "[[:alpha:]][[:digit:]]+[[:punct:]]" }, "a123! \xc3\xa9123!"), 0, "a123!\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-o", "[[:word:]&&[^[:digit:]]]+" }, "abc_123!"), 0, "abc_\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-U", "-o", "a[[:space:]]b" }, "a\nb\n"), 0, "a\nb\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-F", "[[:space:]]" }, "literal [[:space:]]\n"), 0, "literal [[:space:]]\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-o", "[^^][:space:]" }, "a:"), 0, "a:\n");
+    try t.expectClean(try ctx.cliInput(&.{"\\[\\[:space:\\]\\]"}, "literal [[:space:]]\n"), 0, "literal [[:space:]]\n");
+}

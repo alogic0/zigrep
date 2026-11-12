@@ -1795,7 +1795,8 @@ test "runCli type, glob, and ignore controls compose on the end-to-end path" {
 
     try testing.expectEqual(@as(u8, 0), default_run.exit_code);
     try testing.expect(std.mem.containsAtLeast(u8, default_run.stdout, 1, "shown.zig:needle shown"));
-    try testing.expect(!std.mem.containsAtLeast(u8, default_run.stdout, 1, "ignored.zig"));
+    // An explicit positive glob overrides a file-level ignore rule.
+    try testing.expect(std.mem.containsAtLeast(u8, default_run.stdout, 1, "ignored.zig:needle hidden"));
     try testing.expect(!std.mem.containsAtLeast(u8, default_run.stdout, 1, "other.txt"));
 
     const unrestricted_run = try cli_test_support.runCliCaptured(testing.allocator, &.{

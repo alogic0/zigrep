@@ -116,6 +116,7 @@ pub const Searcher = struct {
     program: regex.Nfa.Program,
     byte_plan: ByteSearchPlan,
     capture_names: []const ?[]const u8,
+    requires_context: bool,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -132,7 +133,10 @@ pub const Searcher = struct {
         const compile_pattern: []const u8 = if (options.fixed_strings) blk: {
             owned_compile_pattern = try escapeRegexLiteralAlloc(allocator, pattern);
             break :blk owned_compile_pattern.?;
-        } else pattern;
+        } else blk: {
+            owned_compile_pattern = try @import("posix_classes.zig").expand(allocator, pattern, options.multiline);
+            break :blk owned_compile_pattern orelse pattern;
+        };
 
         var hir = try regex.compile(allocator, compile_pattern, .{});
         defer hir.deinit(allocator);
@@ -148,6 +152,20 @@ pub const Searcher = struct {
             };
         }
 
+        // The provider treats negated classes as line-local when validating a
+        // program, but its VM otherwise accepts LF unless explicitly excluded.
+        // Keep match spans inside one line for the line-oriented reporters.
+        if (!options.multiline) {
+            for (hir.nodes) |*node| {
+                if (node.* != .char_class or !node.char_class.negated) continue;
+                const items = try allocator.alloc(regex.hir.ClassItem, node.char_class.items.len + 1);
+                @memcpy(items[0..node.char_class.items.len], node.char_class.items);
+                items[items.len - 1] = .{ .literal = '\n' };
+                allocator.free(node.char_class.items);
+                node.char_class.items = items;
+            }
+        }
+
         return .{
             .allocator = allocator,
             .engine = regex.Vm.MatchEngine.init(allocator),
@@ -157,6 +175,12 @@ pub const Searcher = struct {
                 .simd_prefilter = build_options.simd_prefilter,
             }),
             .capture_names = try dupCaptureNames(allocator, hir.capture_names),
+            .requires_context = for (hir.nodes) |node| {
+                switch (node) {
+                    .anchor_start, .anchor_end, .word_boundary, .not_word_boundary, .word_boundary_start_half, .word_boundary_end_half => break true,
+                    else => {},
+                }
+            } else false,
             // Case-folded patterns stay on the general VM path until planner
             // equivalence is proven for folded classes and Unicode-aware case
             // semantics.
@@ -338,8 +362,16 @@ pub const Searcher = struct {
     fn firstMatchFrom(self: *Searcher, haystack: []const u8, offset: usize) SearchError!?FirstMatchResult {
         if (offset > haystack.len) return null;
 
-        var base: usize = 0;
-        const found = (if (offset == 0) self.engine.firstMatch(self.program, haystack) else self.engine.firstMatchFrom(self.program, haystack, offset)) catch |err| switch (err) {
+        // Keep the provider's literal/ASCII fast paths when the pattern cannot
+        // inspect bytes before the start offset. Anchors and boundaries need
+        // the complete haystack to retain their original context.
+        var base: usize = if (self.requires_context) 0 else offset;
+        const found = (if (!self.requires_context)
+            self.engine.firstMatch(self.program, haystack[offset..])
+        else if (offset == 0)
+            self.engine.firstMatch(self.program, haystack)
+        else
+            self.engine.firstMatchFrom(self.program, haystack, offset)) catch |err| switch (err) {
             error.InvalidUtf8 => blk: {
                 base = offset;
                 break :blk try self.firstByteMatch(haystack[offset..]);

@@ -21,7 +21,8 @@ pub fn allowsPath(globs: []const GlobSpec, path: []const u8) bool {
         const excluded = glob.pattern[0] == '!';
         const pattern = if (excluded) glob.pattern[1..] else glob.pattern;
         if (pattern.len == 0) continue;
-        if (!matchesPathPattern(pattern, path, glob.case_insensitive)) continue;
+        if (!matchesPathPattern(pattern, path, glob.case_insensitive) and
+            !(excluded and matchesParent(pattern, path, glob.case_insensitive))) continue;
         allowed = !excluded;
     }
 
@@ -64,14 +65,47 @@ pub fn matchesPathPattern(pattern: []const u8, path: []const u8, case_insensitiv
     }
     if (body.len == 0) return false;
 
-    if (anchored) return globMatch(body, path, case_insensitive);
-    if (globMatch(body, path, case_insensitive)) return true;
+    if (anchored or std.mem.indexOfScalar(u8, body, '/') != null) return globMatch(body, path, case_insensitive);
+    return globMatch(body, std.fs.path.basename(path), case_insensitive);
+}
 
-    var iter = std.mem.splitScalar(u8, path, std.fs.path.sep);
-    while (iter.next()) |segment| {
-        if (globMatch(body, segment, case_insensitive)) return true;
+fn matchesParent(pattern: []const u8, path: []const u8, insensitive: bool) bool {
+    var parent = std.fs.path.dirname(path);
+    while (parent) |dir| {
+        if (matchesPathPattern(pattern, dir, insensitive)) return true;
+        parent = std.fs.path.dirname(dir);
     }
     return false;
+}
+
+pub fn explicitlyAllows(globs: []const GlobSpec, path: []const u8) bool {
+    var allowed = false;
+    for (globs) |spec| {
+        if (spec.pattern.len == 0) continue;
+        const excluded = spec.pattern[0] == '!';
+        const pattern = if (excluded) spec.pattern[1..] else spec.pattern;
+        if (matchesPathPattern(pattern, path, spec.case_insensitive)) allowed = !excluded;
+    }
+    return allowed;
+}
+
+pub fn allowsDirectory(globs: []const GlobSpec, path: []const u8) bool {
+    var allowed = true;
+    for (globs) |spec| {
+        if (spec.pattern.len == 0) continue;
+        const excluded = spec.pattern[0] == '!';
+        const pattern = if (excluded) spec.pattern[1..] else spec.pattern;
+        if (matchesPathPattern(pattern, path, spec.case_insensitive)) allowed = !excluded;
+    }
+    return allowed;
+}
+
+/// Slash-bearing command-line globs are relative to the invocation directory.
+pub fn relativePath(cwd: []const u8, path: []const u8) []const u8 {
+    var relative = path;
+    if (std.mem.startsWith(u8, relative, cwd) and relative.len > cwd.len and relative[cwd.len] == '/') relative = relative[cwd.len + 1 ..];
+    while (std.mem.startsWith(u8, relative, "./")) relative = relative[2..];
+    return relative;
 }
 
 fn globMatch(pattern: []const u8, text: []const u8, case_insensitive: bool) bool {
@@ -84,16 +118,32 @@ fn globMatchFrom(pattern: []const u8, pat_index: usize, text: []const u8, text_i
     if (pattern[pat_index] == '*') {
         var next_pat = pat_index;
         while (next_pat < pattern.len and pattern[next_pat] == '*') : (next_pat += 1) {}
-        if (next_pat == pattern.len) return true;
+        const recursive = next_pat - pat_index >= 2;
+        if (recursive and next_pat < pattern.len and pattern[next_pat] == '/') {
+            if (globMatchFrom(pattern, next_pat + 1, text, text_index, case_insensitive)) return true;
+            var boundary = text_index;
+            while (boundary < text.len) : (boundary += 1) {
+                if (text[boundary] == '/' and globMatchFrom(pattern, next_pat + 1, text, boundary + 1, case_insensitive)) return true;
+            }
+            return false;
+        }
 
         var i = text_index;
         while (i <= text.len) : (i += 1) {
             if (globMatchFrom(pattern, next_pat, text, i, case_insensitive)) return true;
+            if (!recursive and i < text.len and text[i] == '/') break;
         }
         return false;
     }
 
     if (text_index == text.len) return false;
+    if (pattern[pat_index] == '?') {
+        return text[text_index] != '/' and globMatchFrom(pattern, pat_index + 1, text, text_index + 1, case_insensitive);
+    }
+    if (pattern[pat_index] == '\\' and pat_index + 1 < pattern.len) {
+        return bytesEqual(pattern[pat_index + 1], text[text_index], case_insensitive) and
+            globMatchFrom(pattern, pat_index + 2, text, text_index + 1, case_insensitive);
+    }
     if (!bytesEqual(pattern[pat_index], text[text_index], case_insensitive)) return false;
     return globMatchFrom(pattern, pat_index + 1, text, text_index + 1, case_insensitive);
 }

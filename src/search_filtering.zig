@@ -17,6 +17,26 @@ pub const LoadedIgnore = struct {
     }
 };
 
+pub const DirectoryFilter = struct {
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    loaded_ignores: []const LoadedIgnore,
+    globs: []const command.GlobSpec,
+
+    pub fn walkFilter(self: *const DirectoryFilter) zigrep.search.walk.DirectoryFilter {
+        return .{ .context = self, .allows = allows };
+    }
+
+    fn allows(context: *const anyopaque, path: []const u8) zigrep.search.walk.WalkError!bool {
+        const self: *const DirectoryFilter = @ptrCast(@alignCast(context));
+        if (self.loaded_ignores.len == 0) return true;
+        const cwd = try std.process.currentPathAlloc(self.io, self.allocator);
+        defer self.allocator.free(cwd);
+        if (zigrep.search.glob.explicitlyAllows(self.globs, zigrep.search.glob.relativePath(cwd, path))) return true;
+        return !try pathIsIgnored(self.io, self.allocator, path, true, self.loaded_ignores);
+    }
+};
+
 pub fn filterEntries(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -60,10 +80,15 @@ pub fn entryAllowed(
     include_types: []const []const u8,
     exclude_types: []const []const u8,
 ) !bool {
-    const relative = relativeGlobPath(root_path, entry.path);
+    // Explicit file arguments bypass traversal filters, like rg.
+    if (std.mem.eql(u8, root_path, entry.path)) return true;
+    const cwd = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(cwd);
+    const relative = zigrep.search.glob.relativePath(cwd, entry.path);
     if (!zigrep.search.glob.allowsPath(globs, relative)) return false;
     if (!type_matcher.fileAllowed(include_types, exclude_types, relative)) return false;
-    if (try pathIsIgnored(io, allocator, entry.path, loaded_ignores)) return false;
+    if (!zigrep.search.glob.explicitlyAllows(globs, relative) and
+        try pathIsIgnored(io, allocator, entry.path, false, loaded_ignores)) return false;
     return true;
 }
 
@@ -100,6 +125,7 @@ fn pathIsIgnored(
     io: std.Io,
     allocator: std.mem.Allocator,
     entry_path: []const u8,
+    is_directory: bool,
     loaded_ignores: []const LoadedIgnore,
 ) !bool {
     if (loaded_ignores.len == 0) return false;
@@ -111,7 +137,7 @@ fn pathIsIgnored(
         const relative = try std.fs.path.relativeAlloc(allocator, cwd, null, loaded.base_dir, entry_path);
         defer allocator.free(relative);
         if (std.mem.startsWith(u8, relative, "..")) continue;
-        if (loaded.matcher.matchResult(.{ .path = relative })) |matched_ignore| {
+        if (loaded.matcher.matchResult(.{ .path = relative, .is_directory = is_directory, .match_ancestors = false })) |matched_ignore| {
             ignored = matched_ignore;
         }
     }
@@ -213,17 +239,4 @@ fn loadExplicitIgnoreFile(
         .base_dir = try allocator.dupe(u8, base_dir),
         .matcher = matcher,
     });
-}
-
-fn relativeGlobPath(root_path: []const u8, entry_path: []const u8) []const u8 {
-    if (std.mem.eql(u8, root_path, entry_path)) {
-        return std.fs.path.basename(entry_path);
-    }
-    if (entry_path.len > root_path.len and
-        std.mem.startsWith(u8, entry_path, root_path) and
-        entry_path[root_path.len] == std.fs.path.sep)
-    {
-        return entry_path[root_path.len + 1 ..];
-    }
-    return entry_path;
 }

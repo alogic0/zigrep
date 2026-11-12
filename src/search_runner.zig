@@ -57,12 +57,13 @@ pub fn runSearch(
     const effective_reporting = effective_options.reporting();
 
     var result: SearchResult = .{ .matched = false };
+    var path_failed = false;
     for (effective_traversal.paths) |path| {
         if (effective_traversal.buffer_output) {
             var buffered_output: std.Io.Writer.Allocating = .init(allocator);
             defer buffered_output.deinit();
 
-            const path_result = try search_path_runner.searchPath(
+            const path_result = search_path_runner.searchPath(
                 io,
                 allocator,
                 &buffered_output.writer,
@@ -72,14 +73,18 @@ pub fn runSearch(
                 type_matcher,
                 searchEntriesSequential,
                 searchEntriesParallel,
-            );
+            ) catch |err| {
+                if (!try search_execution.warnAndSkipFileError(stderr, path, err)) return err;
+                path_failed = true;
+                continue;
+            };
             if (path_result.matched) result.matched = true;
             result.stats.add(path_result.stats);
             try stdout.writeAll(buffered_output.written());
             continue;
         }
 
-        const path_result = try search_path_runner.searchPath(
+        const path_result = search_path_runner.searchPath(
             io,
             allocator,
             stdout,
@@ -89,7 +94,11 @@ pub fn runSearch(
             type_matcher,
             searchEntriesSequential,
             searchEntriesParallel,
-        );
+        ) catch |err| {
+            if (!try search_execution.warnAndSkipFileError(stderr, path, err)) return err;
+            path_failed = true;
+            continue;
+        };
         if (path_result.matched) result.matched = true;
         result.stats.add(path_result.stats);
     }
@@ -106,7 +115,7 @@ pub fn runSearch(
         });
     }
     if (effective_reporting.show_stats) try writeStats(stderr, result.stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
-    return if (result.matched) 0 else 1;
+    return if (path_failed) 2 else if (result.matched) 0 else 1;
 }
 
 pub fn runStdinSearch(
@@ -308,8 +317,10 @@ pub fn runFileList(
     defer type_matcher.deinit(allocator);
     try zigrep.search.types.validateSelectedTypes(type_matcher, traversal.include_types, traversal.exclude_types);
 
+    var any_listed = false;
+    var path_failed = false;
     for (traversal.paths) |path| {
-        const listed = try search_path_runner.listPathFiles(
+        const listed = search_path_runner.listPathFiles(
             io,
             allocator,
             stdout,
@@ -317,11 +328,16 @@ pub fn runFileList(
             path,
             options,
             type_matcher,
-        );
+        ) catch |err| {
+            if (!try search_execution.warnAndSkipFileError(stderr, path, err)) return err;
+            path_failed = true;
+            continue;
+        };
         if (reporting.quiet and listed != 0) return 0;
+        any_listed = any_listed or listed != 0;
     }
 
-    return if (reporting.quiet) 1 else 0;
+    return if (path_failed) 2 else if (any_listed) 0 else 1;
 }
 
 fn searchEntriesParallel(
