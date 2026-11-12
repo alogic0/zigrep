@@ -5,6 +5,7 @@ const testing = std.testing;
 test {
     _ = @import("rg_compat_tests.zig");
     _ = @import("stdin_tests.zig");
+    _ = @import("class_punctuation_tests.zig");
 }
 
 test "built CLI reports its release version and exit statuses" {

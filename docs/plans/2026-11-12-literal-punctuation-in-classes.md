@@ -40,3 +40,10 @@ Required behavior:
 
 The parent task continues its read-only inventory using the escaped expression.
 No compiler artifacts or retained evidence should be changed by this fix.
+
+Implemented in zigrep 0.3.14 using the unchanged zig-regex 0.2.2 distribution,
+provider commit `f7e8d58bbe79e4eed61a83df2a55b4d23d2add59`. The CLI adds native
+subprocess coverage for plain, escaped, negated and set-operation classes,
+including the complete path expression. All 286 checks pass in Debug and
+ReleaseFast. The provider archive also passes its independent Debug and
+ReleaseSafe consumer checks. The output-scaling request remains a separate fix.
