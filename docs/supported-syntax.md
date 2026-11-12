@@ -32,6 +32,12 @@ Notes:
 
 - `.` does not match `\n` by default.
 - Matching is UTF-8 aware but stays byte-oriented in the hot path.
+- Match iteration suppresses an empty match immediately touching the previous
+  match. Other zero-width matches remain visible, including at the end of an
+  unterminated line. Ordinary line output does not invent a line after a final
+  newline or in empty input. Empty-match advancement skips a complete UTF-8
+  scalar, or one invalid byte; explicit multiline iteration retains whole-buffer
+  boundary semantics.
 - Capture names currently use ASCII letters, digits, and `_`.
 - Captures are supported by the engine, but the current CLI still reports whole-line matches rather than named-capture-specific output.
 - Inline flags outside the native-core `i/u/m/s` subset are not on the current

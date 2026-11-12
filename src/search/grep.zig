@@ -117,6 +117,7 @@ pub const Searcher = struct {
     byte_plan: ByteSearchPlan,
     capture_names: []const ?[]const u8,
     requires_context: bool,
+    multiline: bool,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -168,6 +169,7 @@ pub const Searcher = struct {
 
         return .{
             .allocator = allocator,
+            .multiline = options.multiline,
             .engine = regex.Vm.MatchEngine.init(allocator),
             .program = try regex.Nfa.compile(allocator, hir, .{
                 .multiline = options.multiline,
@@ -248,20 +250,15 @@ pub const Searcher = struct {
         context: anytype,
         comptime emit: fn (@TypeOf(context), MatchReport) anyerror!void,
     ) anyerror!bool {
-        var offset: usize = 0;
+        var iterator: MatchIterator = .{ .searcher = self, .haystack = haystack };
         var matched = false;
 
-        while (offset <= haystack.len) {
-            const result = (try self.firstMatchFrom(haystack, offset)) orelse break;
-            defer result.match.deinit(self.allocator);
+        while (try iterator.next()) |match| {
+            defer match.deinit(self.allocator);
 
-            const report = buildReport(path, haystack, result.match.span);
+            const report = buildReport(path, haystack, match.span);
             try emit(context, report);
             matched = true;
-
-            const next_offset = nextMatchSearchOffset(haystack, report.match_span);
-            if (next_offset <= offset) break;
-            offset = next_offset;
         }
 
         return matched;
@@ -274,29 +271,51 @@ pub const Searcher = struct {
         context: anytype,
         comptime emit: fn (@TypeOf(context), CapturedMatchReport) anyerror!void,
     ) anyerror!bool {
-        var offset: usize = 0;
+        var iterator: MatchIterator = .{ .searcher = self, .haystack = haystack };
         var matched = false;
 
-        while (offset <= haystack.len) {
-            const result = (try self.firstMatchFrom(haystack, offset)) orelse break;
-            defer result.match.deinit(self.allocator);
+        while (try iterator.next()) |match| {
+            defer match.deinit(self.allocator);
 
             try emit(context, .{
-                .report = buildReport(path, haystack, result.match.span),
-                .groups = result.match.groups,
+                .report = buildReport(path, haystack, match.span),
+                .groups = match.groups,
             });
             matched = true;
-
-            const next_offset = nextMatchSearchOffset(haystack, .{
-                .start = result.match.span.start.?,
-                .end = result.match.span.end.?,
-            });
-            if (next_offset <= offset) break;
-            offset = next_offset;
         }
 
         return matched;
     }
+
+    const MatchIterator = struct {
+        searcher: *Searcher,
+        haystack: []const u8,
+        offset: usize = 0,
+        previous_end: ?usize = null,
+
+        fn next(self: *MatchIterator) SearchError!?regex.Vm.Match {
+            while (self.offset <= self.haystack.len) {
+                const result = (try self.searcher.firstMatchFrom(self.haystack, self.offset)) orelse return null;
+                const span: Span = .{ .start = result.match.span.start.?, .end = result.match.span.end.? };
+                self.offset = nextMatchSearchOffset(self.haystack, span);
+                if (!self.searcher.multiline and (self.haystack.len == 0 or
+                    (span.start == self.haystack.len and self.haystack[self.haystack.len - 1] == '\n')))
+                {
+                    result.match.deinit(self.searcher.allocator);
+                    return null;
+                }
+                // A zero-width match touching the preceding match would overlap
+                // it. Advance one Unicode scalar (or one invalid byte) and retry.
+                if (span.start == span.end and self.previous_end == span.start) {
+                    result.match.deinit(self.searcher.allocator);
+                    continue;
+                }
+                self.previous_end = span.end;
+                return result.match;
+            }
+            return null;
+        }
+    };
 
     pub fn firstByteMatch(self: *Searcher, haystack: []const u8) regex.Vm.MatchError!?regex.Vm.Match {
         if (self.byte_plan == .none or bytePlanNeedsGeneralVm(self.byte_plan)) {
@@ -580,7 +599,7 @@ fn addOffsetToCapture(capture: *regex.Vm.Capture, offset: usize) void {
 
 fn nextLineSearchOffset(haystack: []const u8, line_end: usize) usize {
     if (line_end < haystack.len and haystack[line_end] == '\n') return line_end + 1;
-    return line_end;
+    return haystack.len + 1;
 }
 
 fn nextMatchSearchOffset(haystack: []const u8, match_span: Span) usize {

@@ -3,6 +3,50 @@ const std = @import("std");
 const t = @import("test_context.zig");
 const testing = std.testing;
 
+test "empty-capable patterns avoid adjacent empty matches and phantom trailing lines" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    for ([_][]const u8{ "a*", "a?", "(a*)" }) |pattern| {
+        for ([_][]const u8{ "a\n", "a" }) |input| {
+            try t.expectClean(try ctx.cliInput(&.{ "-no", pattern }, input), 0, "1:a\n");
+            try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", pattern }, input), 0, "1:1:a\n");
+            try t.expectClean(try ctx.cliInput(&.{ "-no", "-r", "X", pattern }, input), 0, "1:X\n");
+            try t.expectClean(try ctx.cliInput(&.{ "-n", "-r", "X", pattern }, input), 0, "1:X\n");
+            try t.expectClean(try ctx.cliInput(&.{ "-n", pattern }, input), 0, "1:a\n");
+            try t.expectClean(try ctx.cliInput(&.{ "-c", pattern }, input), 0, "1\n");
+        }
+        try t.expectClean(try ctx.cliInput(&.{ "-no", pattern }, "a\nb\na\n"), 0, "1:a\n2:\n2:\n3:a\n");
+        try t.expectClean(try ctx.cliInput(&.{ "-no", pattern }, ""), 1, "");
+    }
+}
+
+test "standalone zero-width matches retain real line boundaries and replacement captures" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", "" }, "a\n"), 0, "1:1:\n1:2:\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", "" }, "a"), 0, "1:1:\n1:2:\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", "^|$" }, "a\nb\n"), 0, "1:1:\n1:2:\n2:1:\n2:2:\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", "$" }, "a"), 0, "1:2:\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-n", "-r", "X", "" }, "a\n"), 0, "1:XaX\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "-r", "<$1>", "(a*)" }, "a\n"), 0, "1:<a>\n");
+    for ([_][]const u8{ "", "^", "$" }) |pattern| {
+        try t.expectClean(try ctx.cliInput(&.{ "-no", pattern }, "\n"), 0, "1:\n");
+        try t.expectClean(try ctx.cliInput(&.{ "-no", "-r", "X", pattern }, ""), 1, "");
+    }
+}
+
+test "empty-match iteration advances across Unicode scalars raw bytes and multiline matches" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", "a*" }, "éa\n"), 0, "1:1:\n1:3:a\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-n", "-r", "X", "" }, "é\n"), 0, "1:XéX\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-no", "--column", "a*" }, "\xffa\n"), 0, "1:1:\n1:2:a\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-n", "-r", "X", "" }, "\xff\n"), 0, "1:X\\xFFX\n");
+    try t.expectClean(try ctx.cliInput(&.{ "-Uno", "a\\nb|$" }, "a\nb"), 0, "1:a\nb\n");
+    // Explicit multiline iteration retains its documented whole-buffer EOF.
+    try t.expectClean(try ctx.cliInput(&.{ "-Uno", "--column", "" }, "a\nb"), 0, "1:1:\n1:2:\n2:1:\n2:2:\n");
+}
+
 test "session search flags work after patterns and paths with attached values" {
     var ctx = try t.Context.init();
     defer ctx.deinit();

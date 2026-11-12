@@ -55,14 +55,14 @@ correct.
 
 Required behavior:
 
-- [ ] Preserve the expected nonoverlapping match iteration when a pattern can
+- [x] Preserve the expected nonoverlapping match iteration when a pattern can
   match empty text, including an empty match immediately after a nonempty match.
-- [ ] Do not invent a trailing line after a final newline in ordinary
+- [x] Do not invent a trailing line after a final newline in ordinary
   line-oriented output.
-- [ ] Add native regressions for `a*`, `a?`, an empty pattern, anchors, inputs
+- [x] Add native regressions for `a*`, `a?`, an empty pattern, anchors, inputs
   with and without a final newline, and empty input. Cover `-o`, line/column
   prefixes, and replacement where the same iteration is used.
-- [ ] Keep Unicode advancement and explicit multiline behavior correct; do not
+- [x] Keep Unicode advancement and explicit multiline behavior correct; do not
   fix this by discarding every zero-width match. Compare the supported cases
   with ripgrep, and preserve documented raw-byte display behavior.
 
