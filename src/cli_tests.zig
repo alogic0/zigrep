@@ -770,6 +770,8 @@ test "runCli rejects unsupported multiline output combinations for now" {
     defer stderr_capture.deinit();
 
     try testing.expectError(error.InvalidFlagCombination, cli_entry.runCliWithInput(
+        std.testing.io,
+        std.testing.environ,
         testing.allocator,
         &stdout_capture.writer,
         &stderr_capture.writer,

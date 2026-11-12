@@ -31,6 +31,7 @@ pub fn deinitParseResult(parsed: ParseResult, allocator: std.mem.Allocator) void
 }
 
 pub fn executeParsedCommand(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
@@ -46,11 +47,11 @@ pub fn executeParsedCommand(
         },
         .run => |opts| if (stdin_bytes != null and opts.used_default_path) blk: {
             if (opts.list_files) break :blk error.InvalidFlagCombination;
-            break :blk runner.runStdinSearch(allocator, stdout, stderr, opts, stdin_bytes.?);
+            break :blk runner.runStdinSearch(io, allocator, stdout, stderr, opts, stdin_bytes.?);
         } else if (opts.list_files)
-            runner.runFileList(allocator, stdout, stderr, opts)
+            runner.runFileList(io, allocator, stdout, stderr, opts)
         else
-            runner.runSearch(allocator, stdout, stderr, opts),
+            runner.runSearch(io, allocator, stdout, stderr, opts),
         .help, .version => unreachable,
     };
 }

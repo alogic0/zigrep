@@ -5,8 +5,7 @@ engine and a small ripgrep-style CLI.
 
 ## Requirements
 
-- Zig 0.15.2, pinned in `.zigversion`. The shared regex core also supports
-  Zig 0.17.0; this CLI retains its 0.15.2 IO and process APIs.
+- Zig 0.17.0, pinned in `.zigversion` and required by `build.zig.zon`.
 
 ## Build
 

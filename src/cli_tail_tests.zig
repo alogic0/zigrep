@@ -9,16 +9,15 @@ test "runCli prints every matching line from one file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "many.txt",
-        .data =
-            "needle one\n" ++
+        .data = "needle one\n" ++
             "skip\n" ++
             "needle two\n" ++
             "needle needle\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -30,21 +29,18 @@ test "runCli prints every matching line from one file" {
     try testing.expect(std.mem.containsAtLeast(u8, run.stdout, 1, "many.txt:needle needle"));
 }
 
-
-
-
 test "runCli only-matching mode prints each match occurrence" {
     const testing = std.testing;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "many.txt",
         .data = "needle one needle two\nneedle\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--only-matching", "needle", root_path });
@@ -61,12 +57,12 @@ test "runCli only-matching mode honors lazy quantifiers" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "axxbxxb\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--only-matching", "a.+?b", root_path });
@@ -83,12 +79,12 @@ test "runCli only-matching mode respects max-count by matching line" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "many.txt",
         .data = "needle one needle two\nneedle three\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--only-matching", "--max-count", "1", "needle", root_path });
@@ -105,12 +101,12 @@ test "runCli replace works with only-matching mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "many.txt",
         .data = "needle one needle two\nneedle\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--only-matching", "-r", "HIT", "needle", root_path });
@@ -127,12 +123,12 @@ test "runCli replace expands captures in only-matching mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "caps.txt",
         .data = "foo bar\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -156,12 +152,12 @@ test "runCli replace expands named captures and escapes dollar" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "caps.txt",
         .data = "foo bar\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -179,28 +175,27 @@ test "runCli replace expands named captures and escapes dollar" {
     try testing.expectEqualStrings("", run.stderr);
 }
 
-
 test "runCli honors max depth in recursive search" {
     const testing = std.testing;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.makePath("nested/deeper");
-    try tmp.dir.writeFile(.{
+    try tmp.dir.createDirPath(std.testing.io, "nested/deeper");
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "root.txt",
         .data = "needle root\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "nested/child.txt",
         .data = "needle child\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "nested/deeper/grandchild.txt",
         .data = "needle grandchild\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const shallow = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -224,12 +219,12 @@ test "runCli can search binary files when text mode is enabled" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "payload.bin",
         .data = "aa\x00needle\x00bb",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const skipped = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -248,12 +243,12 @@ test "runCli binary mode reports binary matches without line content" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "payload.bin",
         .data = "aa\x00needle\x00bb",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--binary", "needle", root_path });
@@ -271,12 +266,12 @@ test "runCli binary mode supports files-with-matches" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "payload.bin",
         .data = "aa\x00needle\x00bb",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--binary", "--files-with-matches", "needle", root_path });
@@ -293,12 +288,12 @@ test "runCli raw-byte encoding mode searches binary payloads without text mode" 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "payload.bin",
         .data = "aa\x00needle\x00bb",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-E", "none", "needle", root_path });
@@ -314,20 +309,20 @@ test "runCli compressed search mode finds matches in gzip files" {
 
     const gzip_hello = [_]u8{
         0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x03,
-        0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf,
-        0x2f, 0xca, 0x49, 0xe1, 0x02, 0x00,
-        0xd5, 0xe0, 0x39, 0xb7, 0x0c, 0x00, 0x00, 0x00,
+        0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca,
+        0x49, 0xe1, 0x02, 0x00, 0xd5, 0xe0, 0x39, 0xb7, 0x0c, 0x00,
+        0x00, 0x00,
     };
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt.gz",
         .data = &gzip_hello,
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const default_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "Hello", root_path });
@@ -346,30 +341,29 @@ test "runCli preprocessor takes precedence over compressed search" {
 
     const gzip_hello = [_]u8{
         0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x03,
-        0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf,
-        0x2f, 0xca, 0x49, 0xe1, 0x02, 0x00,
-        0xd5, 0xe0, 0x39, 0xb7, 0x0c, 0x00, 0x00, 0x00,
+        0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca,
+        0x49, 0xe1, 0x02, 0x00, 0xd5, 0xe0, 0x39, 0xb7, 0x0c, 0x00,
+        0x00, 0x00,
     };
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt.gz",
         .data = &gzip_hello,
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "pre.sh",
-        .data =
-            "#!/bin/sh\n" ++
+        .data = "#!/bin/sh\n" ++
             "printf 'needle from pre\\n'\n",
     });
 
-    var script = try tmp.dir.openFile("pre.sh", .{ .mode = .read_write });
-    defer script.close();
-    try script.chmod(0o755);
+    var script = try tmp.dir.openFile(std.testing.io, "pre.sh", .{ .mode = .read_write });
+    defer script.close(std.testing.io);
+    try script.setPermissions(std.testing.io, .fromMode(0o755));
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const script_path = try std.fs.path.join(testing.allocator, &.{ root_path, "pre.sh" });
     defer testing.allocator.free(script_path);
@@ -402,12 +396,12 @@ test "runCli compressed search warns and skips invalid compressed input" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "bad.txt.gz",
         .data = "\x1f\x8bbad",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-z", "needle", root_path });
@@ -425,29 +419,28 @@ test "runCli preprocessor transforms matching files selected by pre-glob" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.wrapped",
         .data = "original payload\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "plain.txt",
         .data = "plain text\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "pre.sh",
-        .data =
-            "#!/bin/sh\n" ++
+        .data = "#!/bin/sh\n" ++
             "case \"$1\" in\n" ++
             "  *.wrapped) printf '\\156\\145\\145\\144\\154\\145 from pre\\n' ;;\n" ++
             "  *) cat \"$1\" ;;\n" ++
             "esac\n",
     });
 
-    var script = try tmp.dir.openFile("pre.sh", .{ .mode = .read_write });
-    defer script.close();
-    try script.chmod(0o755);
+    var script = try tmp.dir.openFile(std.testing.io, "pre.sh", .{ .mode = .read_write });
+    defer script.close(std.testing.io);
+    try script.setPermissions(std.testing.io, .fromMode(0o755));
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const script_path = try std.fs.path.join(testing.allocator, &.{ root_path, "pre.sh" });
     defer testing.allocator.free(script_path);
@@ -483,20 +476,20 @@ test "runCli preprocessor failure warns and skips the file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "needle one\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "fail.sh",
         .data = "#!/bin/sh\nexit 3\n",
     });
 
-    var script = try tmp.dir.openFile("fail.sh", .{ .mode = .read_write });
-    defer script.close();
-    try script.chmod(0o755);
+    var script = try tmp.dir.openFile(std.testing.io, "fail.sh", .{ .mode = .read_write });
+    defer script.close(std.testing.io);
+    try script.setPermissions(std.testing.io, .fromMode(0o755));
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const script_path = try std.fs.path.join(testing.allocator, &.{ root_path, "fail.sh" });
     defer testing.allocator.free(script_path);
@@ -525,16 +518,16 @@ test "runCli skips invalid UTF-8 files instead of aborting the whole search" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "good.txt",
         .data = "needle here\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "bad.bin",
         .data = "xx\xffneedleyy",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -551,12 +544,12 @@ test "runCli text mode searches invalid UTF-8 files through the raw-byte matcher
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "bad.bin",
         .data = "xx\xffneedleyy",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--text", "needle", root_path });
@@ -573,12 +566,12 @@ test "runCli text mode lets dot match an invalid byte through the raw-byte match
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "dot.bin",
         .data = "a\xffb\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--text", "a.b", root_path });
@@ -595,12 +588,12 @@ test "runCli text mode matches UTF-8 literals through the byte path on invalid U
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8.bin",
         .data = "xx\xffжарyy\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "--text", "жар", root_path });
@@ -617,12 +610,12 @@ test "runCli default mode uses the raw-byte path for planner-covered invalid UTF
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "textish.bin",
         .data = "xx\xffneedleyy",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -639,12 +632,12 @@ test "runCli default mode uses the raw-byte path for empty capture groups on inv
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "textish.bin",
         .data = "xx\xffabyy",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a()b", root_path });
@@ -661,12 +654,12 @@ test "runCli default mode uses the raw-byte path for grouped concatenation insid
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "textish.bin",
         .data = "zzxa\xff7byy",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "x(a.[0-9]b)y", root_path });
@@ -683,12 +676,12 @@ test "runCli default mode uses the raw-byte path for quantified bare anchors on 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "textish.bin",
         .data = "\xffabc",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "^+", root_path });
@@ -705,12 +698,12 @@ test "runCli default mode uses the general raw-byte VM when no planner path exis
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "textish.bin",
         .data = "aby\xff",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(^ab)y", root_path });
@@ -727,10 +720,9 @@ test "runCli supports mixed shorthand compatibility semantics" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "a5b\n" ++
+        .data = "a5b\n" ++
             "a١b\n" ++
             "a²b\n" ++
             "Жβ\n" ++
@@ -739,12 +731,12 @@ test "runCli supports mixed shorthand compatibility semantics" {
             " \t\n" ++
             "foo\xC2\xA0bar\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "space.txt",
         .data = " \t\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const digit_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a\\db", root_path });
@@ -776,12 +768,12 @@ test "runCli shorthand negation matches invalid UTF-8 bytes on the raw-byte path
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "raw.bin",
         .data = "a\xffb\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a\\Db", root_path });
@@ -797,20 +789,19 @@ test "runCli uses Unicode word shorthand semantics" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "Жβ\n" ++
+        .data = "Жβ\n" ++
             "a\xCD\x85\n" ++
             "_\n" ++
             "-\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "raw.bin",
         .data = "\xff\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const word_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\w+", root_path });
@@ -835,20 +826,19 @@ test "runCli supports word boundaries on UTF-8 and raw-byte inputs" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "a cat!\n" ++
+        .data = "a cat!\n" ++
             "scatter\n" ++
             "Жβ\n" ++
             "β\xCD\x85\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "raw.bin",
         .data = "\xffcat\xff\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const word_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\bcat\\b", root_path });
@@ -880,10 +870,9 @@ test "runCli supports inline Unicode mode toggles" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "Ж\n" ++
             "AЖA\n" ++
             "AЖЖ\n" ++
@@ -891,7 +880,7 @@ test "runCli supports inline Unicode mode toggles" {
             "foo\xC2\xA0bar\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const ascii_word_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?-u:\\w+)", root_path });
@@ -923,10 +912,9 @@ test "runCli supports half-word boundaries" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "cat\n" ++
+        .data = "cat\n" ++
             "!cat\n" ++
             "cat!\n" ++
             "βcat\n" ++
@@ -936,7 +924,7 @@ test "runCli supports half-word boundaries" {
             "!Ж!\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const half_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\b{start-half}cat\\b{end-half}", root_path });
@@ -966,16 +954,15 @@ test "runCli supports basic class-set operators" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "Ж\n" ++
             "Ω\n" ++
             "ω\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const subtraction_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[\\w--\\p{ASCII}]+", root_path });
@@ -999,17 +986,16 @@ test "runCli supports nested class-set expressions" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "_\n" ++
             "Ж\n" ++
             "Ω\n" ++
             "ω\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[\\w--[\\p{ASCII}&&[^_]]]+", root_path });
@@ -1028,10 +1014,9 @@ test "runCli supports inline case-fold groups" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "a\n" ++
             "aA\n" ++
             "Aa\n" ++
@@ -1039,7 +1024,7 @@ test "runCli supports inline case-fold groups" {
             "ω\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const local_on_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?i:a)", root_path });
@@ -1073,16 +1058,15 @@ test "runCli supports inline multiline and dotall groups" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "a\n" ++
+        .data = "a\n" ++
             "b\n" ++
             "a\n" ++
             "b\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const multiline_anchor = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?m:^b$)", root_path });
@@ -1112,10 +1096,9 @@ test "runCli supports unscoped inline flag toggles" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "a\n" ++
             "aA\n" ++
             "AA\n" ++
@@ -1125,7 +1108,7 @@ test "runCli supports unscoped inline flag toggles" {
             "b\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const local_case = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?i)a(?-i)A", root_path });
@@ -1159,17 +1142,16 @@ test "runCli supports grouped inline flag bundles" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "x\n" ++
+        .data = "x\n" ++
             "A\n" ++
             "A\n" ++
             "b\n" ++
             "Ж\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const multiline_case = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?im:^a$)", root_path });
@@ -1198,15 +1180,14 @@ test "runCli supports non-capturing groups" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "ababx\n" ++
+        .data = "ababx\n" ++
             "abx\n" ++
             "ax\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?:ab)+x", root_path });
@@ -1224,14 +1205,13 @@ test "runCli supports named capture groups" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "abcc\n" ++
+        .data = "abcc\n" ++
             "zz\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(?P<head>ab)(c+)", root_path });
@@ -1242,7 +1222,6 @@ test "runCli supports named capture groups" {
     try testing.expect(!std.mem.containsAtLeast(u8, run.stdout, 1, "sample.txt:zz"));
 }
 
-
 test "runCli skips control-heavy binary payloads by default but searches them with text mode" {
     const testing = std.testing;
 
@@ -1250,12 +1229,12 @@ test "runCli skips control-heavy binary payloads by default but searches them wi
     defer tmp.cleanup();
 
     const payload = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 'n', 'e', 'e', 'd', 'l', 'e', '\n' };
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "control-heavy.bin",
         .data = &payload,
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const default_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -1275,12 +1254,12 @@ test "runCli can search UTF-16LE BOM files in default mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16le.txt",
         .data = "\xff\xfen\x00e\x00e\x00d\x00l\x00e\x00\n\x00",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -1296,12 +1275,12 @@ test "runCli can search UTF-16BE BOM files in default mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16be.txt",
         .data = "\xfe\xff\x00n\x00e\x00e\x00d\x00l\x00e\x00\x0a",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -1317,12 +1296,12 @@ test "runCli can force UTF-16LE decoding without a BOM" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16le-no-bom.txt",
         .data = "n\x00e\x00e\x00d\x00l\x00e\x00\n\x00",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const default_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "needle", root_path });
@@ -1348,12 +1327,12 @@ test "runCli can force UTF-16BE decoding without a BOM" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16be-no-bom.txt",
         .data = "\x00n\x00e\x00e\x00d\x00l\x00e\x00\x0a",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const forced_run = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -1375,12 +1354,12 @@ test "runCli can force latin1 decoding" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "latin1.txt",
         .data = "caf\xe9 needle\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const default_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "café", root_path });
@@ -1597,12 +1576,12 @@ test "runCli output toggles apply across the end-to-end path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "prefix needle suffix\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -1624,11 +1603,11 @@ test "runCli parallel and sequential modes produce the same output set" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "a.txt", .data = "needle a\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "b.txt", .data = "needle b\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "c.txt", .data = "needle c\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.txt", .data = "needle a\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "b.txt", .data = "needle b\n" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "c.txt", .data = "needle c\n" });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const sequential = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -1660,20 +1639,20 @@ test "runCli search output stays equivalent across allocator and read strategy p
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "ascii.txt",
         .data = "prefix needle suffix\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "invalid.bin",
         .data = "xx\xffneedleyy\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16le.txt",
         .data = "\xff\xfen\x00e\x00e\x00d\x00l\x00e\x00\n\x00",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const sequential_buffered = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -1724,12 +1703,12 @@ test "runCli binary detection stays consistent across buffered and mmap reads" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "binary.bin",
         .data = "xx\x00needleyy",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const buffered_default = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -1783,24 +1762,24 @@ test "runCli type, glob, and ignore controls compose on the end-to-end path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = ".gitignore",
         .data = "ignored.zig\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "shown.zig",
         .data = "needle shown\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "ignored.zig",
         .data = "needle hidden\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "other.txt",
         .data = "needle text\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const default_run = try cli_test_support.runCliCaptured(testing.allocator, &.{

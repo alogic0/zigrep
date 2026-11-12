@@ -1,25 +1,22 @@
 const std = @import("std");
 const cli_entry = @import("cli_entry");
 
-pub fn main() !void {
-    var gpa: std.heap.GeneralPurposeAllocator(.{}) = .init;
-    defer _ = gpa.deinit();
-    // Process-lifetime allocator: owns argv, the collected file list, and other
-    // state that lives for the full CLI invocation.
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const environ = init.minimal.environ;
+    const allocator = init.gpa;
 
-    const argv = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, argv);
+    const argv = try init.minimal.args.toSlice(init.arena.allocator());
 
     var stdout_buffer: [4096]u8 = undefined;
-    var stdout_writer = std.fs.File.stdout().writer(&stdout_buffer);
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
     const stdout = &stdout_writer.interface;
 
     var stderr_buffer: [4096]u8 = undefined;
-    var stderr_writer = std.fs.File.stderr().writer(&stderr_buffer);
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &stderr_buffer);
     const stderr = &stderr_writer.interface;
 
-    const exit_code = cli_entry.runCli(allocator, stdout, stderr, argv) catch |err| {
+    const exit_code = cli_entry.runCli(io, environ, allocator, stdout, stderr, argv) catch |err| {
         try cli_entry.writeFatalError(stderr, argv[0], err);
         try stderr.flush();
         std.process.exit(2);

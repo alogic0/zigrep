@@ -29,12 +29,13 @@ const stdin_label = "stdin";
 const stdin_json_label = "<stdin>";
 
 pub fn runSearch(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     options: CliOptions,
 ) !u8 {
-    var total_timer = try std.time.Timer.start();
+    const total_timer = std.Io.Timestamp.now(io, .awake);
     const traversal = options.traversal();
     const matcher = options.matcher();
     const reporting = options.reporting();
@@ -51,7 +52,7 @@ pub fn runSearch(
     defer type_matcher.deinit(allocator);
     try zigrep.search.types.validateSelectedTypes(type_matcher, traversal.include_types, traversal.exclude_types);
 
-    const effective_options = search_output_policy.effectivePathSearchOptions(options);
+    const effective_options = search_output_policy.effectivePathSearchOptions(io, options);
     const effective_traversal = effective_options.traversal();
     const effective_reporting = effective_options.reporting();
 
@@ -62,6 +63,7 @@ pub fn runSearch(
             defer buffered_output.deinit();
 
             const path_result = try search_path_runner.searchPath(
+                io,
                 allocator,
                 &buffered_output.writer,
                 stderr,
@@ -78,6 +80,7 @@ pub fn runSearch(
         }
 
         const path_result = try search_path_runner.searchPath(
+            io,
             allocator,
             stdout,
             stderr,
@@ -99,21 +102,22 @@ pub fn runSearch(
             .matched_lines = result.stats.matched_lines,
             .matches = result.stats.matches,
             .elapsed_ns = result.stats.elapsed_ns,
-            .elapsed_total_ns = total_timer.read(),
+            .elapsed_total_ns = @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)),
         });
     }
-    if (effective_reporting.show_stats) try writeStats(stderr, result.stats, total_timer.read());
+    if (effective_reporting.show_stats) try writeStats(stderr, result.stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
     return if (result.matched) 0 else 1;
 }
 
 pub fn runStdinSearch(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     options: CliOptions,
     stdin_bytes: []const u8,
 ) !u8 {
-    var total_timer = try std.time.Timer.start();
+    const total_timer = std.Io.Timestamp.now(io, .awake);
     const traversal = options.traversal();
     const matcher = options.matcher();
     const reporting = search_output_policy.effectiveStdinReporting(options);
@@ -135,19 +139,19 @@ pub fn runStdinSearch(
     });
     defer searcher.deinit();
 
-    const search_bytes = try search_execution.prepareSearchBytes(allocator, stdin_label, stdin_bytes, traversal);
+    const search_bytes = try search_execution.prepareSearchBytes(io, allocator, stdin_label, stdin_bytes, traversal);
     defer if (search_bytes.ptr != stdin_bytes.ptr) allocator.free(search_bytes);
 
     const effective_binary_output = if (traversal.search_compressed)
         search_execution.decideBinaryBehavior(search_bytes, matcher) orelse {
             const stats: SearchStats = .{ .skipped_binary_files = 1 };
-            if (reporting.show_stats) try writeStats(stderr, stats, total_timer.read());
+            if (reporting.show_stats) try writeStats(stderr, stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
             return 1;
         }
     else
         search_execution.decideBinaryBehavior(stdin_bytes, matcher) orelse {
             const stats: SearchStats = .{ .skipped_binary_files = 1 };
-            if (reporting.show_stats) try writeStats(stderr, stats, total_timer.read());
+            if (reporting.show_stats) try writeStats(stderr, stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
             return 1;
         };
     const raw_text_output = search_execution.shouldRenderRawBinaryText(search_bytes, matcher);
@@ -155,7 +159,7 @@ pub fn runStdinSearch(
     var json_capture: std.Io.Writer.Allocating = .init(allocator);
     defer json_capture.deinit();
     const output_writer = if (reporting.output_format == .json) &json_capture.writer else stdout;
-    var search_timer = try std.time.Timer.start();
+    const search_timer = std.Io.Timestamp.now(io, .awake);
 
     if (reporting.output_format == .json) {
         try search_output.writeJsonBeginEvent(output_writer, stdin_json_label);
@@ -181,7 +185,7 @@ pub fn runStdinSearch(
 
     if (reporting.output_format == .json) {
         const pre_end_written = json_capture.written();
-        const elapsed_ns = search_timer.read();
+        const elapsed_ns = @as(u64, @intCast(search_timer.untilNow(io, .awake).nanoseconds));
         try search_output.writeJsonEndEvent(output_writer, stdin_json_label, .{
             .bytes_searched = search_bytes.len,
             .bytes_printed = pre_end_written.len,
@@ -199,7 +203,7 @@ pub fn runStdinSearch(
             .matched_lines = report.matched_lines,
             .matches = report.matches,
             .elapsed_ns = elapsed_ns,
-            .elapsed_total_ns = total_timer.read(),
+            .elapsed_total_ns = @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)),
         });
         try stdout.writeAll(json_capture.written());
     }
@@ -211,13 +215,14 @@ pub fn runStdinSearch(
         .printed_bytes = if (reporting.output_format == .json) json_capture.written().len else 0,
         .matched_lines = report.matched_lines,
         .matches = report.matches,
-        .elapsed_ns = if (reporting.output_format == .json) search_timer.read() else 0,
+        .elapsed_ns = if (reporting.output_format == .json) @as(u64, @intCast(search_timer.untilNow(io, .awake).nanoseconds)) else 0,
     };
-    if (reporting.show_stats) try writeStats(stderr, stats, total_timer.read());
+    if (reporting.show_stats) try writeStats(stderr, stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
     return if (report.matched) 0 else 1;
 }
 
 pub fn searchEntriesSequential(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
@@ -246,6 +251,7 @@ pub fn searchEntriesSequential(
         defer file_arena_state.deinit();
         const file_allocator = file_arena_state.allocator();
         var entry_output = try search_entry_runner.searchEntryToOwnedOutput(
+            io,
             file_allocator,
             file_allocator,
             stderr,
@@ -290,6 +296,7 @@ pub fn searchEntriesSequential(
 }
 
 pub fn runFileList(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
@@ -303,6 +310,7 @@ pub fn runFileList(
 
     for (traversal.paths) |path| {
         const listed = try search_path_runner.listPathFiles(
+            io,
             allocator,
             stdout,
             stderr,
@@ -317,6 +325,7 @@ pub fn runFileList(
 }
 
 fn searchEntriesParallel(
+    io: std.Io,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     entries: []const zigrep.search.walk.Entry,
@@ -325,9 +334,9 @@ fn searchEntriesParallel(
 ) !SearchResult {
     const worker_allocator = std.heap.smp_allocator;
     if (options.quiet or schedule.worker_count <= 1) {
-        return searchEntriesSequential(worker_allocator, stdout, stderr, entries, options);
+        return searchEntriesSequential(io, worker_allocator, stdout, stderr, entries, options);
     }
-    return search_parallel.searchEntriesParallel(stdout, stderr, entries, options, schedule);
+    return search_parallel.searchEntriesParallel(io, stdout, stderr, entries, options, schedule);
 }
 
 fn writeStats(writer: *std.Io.Writer, stats: SearchStats, total_elapsed_ns: u64) !void {

@@ -16,9 +16,11 @@ pub const ResolvedArgs = struct {
 };
 
 pub fn resolveArgs(
+    io: std.Io,
+    environ: std.process.Environ,
     allocator: std.mem.Allocator,
     argv: []const []const u8,
-) (std.mem.Allocator.Error || std.process.GetEnvVarOwnedError || std.fs.File.OpenError || std.fs.File.ReadError || error{MissingFlagValue})!ResolvedArgs {
+) (std.process.Environ.GetAllocError || std.Io.Dir.ReadFileAllocError || error{MissingFlagValue})!ResolvedArgs {
     var passthrough: std.ArrayList([]const u8) = .empty;
     defer passthrough.deinit(allocator);
 
@@ -64,11 +66,12 @@ pub fn resolveArgs(
     }
 
     var env_config_path: ?[]u8 = null;
+    errdefer if (env_config_path) |path| allocator.free(path);
     const config_path = if (explicit_config_path) |path|
         path
     else blk: {
-        env_config_path = std.process.getEnvVarOwned(allocator, "ZIGREP_CONFIG_PATH") catch |err| switch (err) {
-            error.EnvironmentVariableNotFound => null,
+        env_config_path = environ.getAlloc(allocator, "ZIGREP_CONFIG_PATH") catch |err| switch (err) {
+            error.EnvironmentVariableMissing => null,
             else => return err,
         };
         break :blk if (env_config_path) |path| path else null;
@@ -83,7 +86,7 @@ pub fn resolveArgs(
         };
     }
 
-    const config_buffer = try std.fs.cwd().readFileAlloc(allocator, config_path.?, max_config_bytes);
+    const config_buffer = try std.Io.Dir.cwd().readFileAlloc(io, config_path.?, allocator, .limited(max_config_bytes));
     errdefer allocator.free(config_buffer);
 
     var config_args: std.ArrayList([]const u8) = .empty;
@@ -116,20 +119,19 @@ test "resolveArgs prepends config args before CLI args" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "zigrep.conf",
-        .data =
-            "# comment\n" ++
+        .data = "# comment\n" ++
             "--count\n" ++
             "--ignore-case\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const config_path = try std.fs.path.join(testing.allocator, &.{ root_path, "zigrep.conf" });
     defer testing.allocator.free(config_path);
 
-    const resolved = try resolveArgs(testing.allocator, &.{
+    const resolved = try resolveArgs(std.testing.io, std.testing.environ, testing.allocator, &.{
         "zigrep",
         "--config-path",
         config_path,
@@ -149,7 +151,7 @@ test "resolveArgs prepends config args before CLI args" {
 test "resolveArgs honors no-config over explicit config path" {
     const testing = std.testing;
 
-    const resolved = try resolveArgs(testing.allocator, &.{
+    const resolved = try resolveArgs(std.testing.io, std.testing.environ, testing.allocator, &.{
         "zigrep",
         "--config-path",
         "ignored.conf",
@@ -162,4 +164,3 @@ test "resolveArgs honors no-config over explicit config path" {
     try testing.expectEqualStrings("zigrep", resolved.argv[0]);
     try testing.expectEqualStrings("needle", resolved.argv[1]);
 }
-

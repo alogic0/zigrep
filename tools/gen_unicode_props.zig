@@ -75,12 +75,13 @@ const Config = struct {
     output: []const u8,
 };
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
     var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const config = try parseArgs(arena);
+    const config = try parseArgs(io, arena, try init.minimal.args.toSlice(arena));
 
     var letter_ranges: std.ArrayList(Range) = .empty;
     defer letter_ranges.deinit(arena);
@@ -245,6 +246,7 @@ pub fn main() !void {
     defer unassigned_ranges.deinit(arena);
 
     try loadUnicodeData(
+        io,
         arena,
         config.unicode_data,
         &letter_ranges,
@@ -256,27 +258,27 @@ pub fn main() !void {
         &symbol_ranges,
         &separator_ranges,
     );
-    try loadWhitespaceData(arena, config.prop_list, &whitespace_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "Alphabetic", &alphabetic_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "Cased", &cased_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "Case_Ignorable", &case_ignorable_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "ID_Start", &id_start_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "ID_Continue", &id_continue_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "XID_Start", &xid_start_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "XID_Continue", &xid_continue_ranges);
-    try loadNamedPropertyData(arena, config.derived_core_properties, "Default_Ignorable_Code_Point", &default_ignorable_code_point_ranges);
-    try loadNamedPropertyData(arena, config.emoji_data, "Emoji", &emoji_ranges);
-    try loadCaseFoldingData(arena, config.case_folding, &simple_case_fold_mappings);
-    try loadNamedScriptData(arena, config.scripts, "Latin", &latin_script_ranges);
-    try loadNamedScriptData(arena, config.scripts, "Greek", &greek_script_ranges);
-    try loadNamedScriptData(arena, config.scripts, "Cyrillic", &cyrillic_script_ranges);
-    try loadNamedScriptData(arena, config.scripts, "Common", &common_script_ranges);
-    try loadNamedScriptData(arena, config.scripts, "Inherited", &inherited_script_ranges);
-    try loadNamedScriptData(arena, config.scripts, "Unknown", &unknown_script_ranges);
-    var script_aliases = try loadScriptAliases(arena, config.property_value_aliases);
+    try loadWhitespaceData(io, arena, config.prop_list, &whitespace_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "Alphabetic", &alphabetic_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "Cased", &cased_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "Case_Ignorable", &case_ignorable_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "ID_Start", &id_start_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "ID_Continue", &id_continue_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "XID_Start", &xid_start_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "XID_Continue", &xid_continue_ranges);
+    try loadNamedPropertyData(io, arena, config.derived_core_properties, "Default_Ignorable_Code_Point", &default_ignorable_code_point_ranges);
+    try loadNamedPropertyData(io, arena, config.emoji_data, "Emoji", &emoji_ranges);
+    try loadCaseFoldingData(io, arena, config.case_folding, &simple_case_fold_mappings);
+    try loadNamedScriptData(io, arena, config.scripts, "Latin", &latin_script_ranges);
+    try loadNamedScriptData(io, arena, config.scripts, "Greek", &greek_script_ranges);
+    try loadNamedScriptData(io, arena, config.scripts, "Cyrillic", &cyrillic_script_ranges);
+    try loadNamedScriptData(io, arena, config.scripts, "Common", &common_script_ranges);
+    try loadNamedScriptData(io, arena, config.scripts, "Inherited", &inherited_script_ranges);
+    try loadNamedScriptData(io, arena, config.scripts, "Unknown", &unknown_script_ranges);
+    var script_aliases = try loadScriptAliases(io, arena, config.property_value_aliases);
     defer script_aliases.deinit(arena);
 
-    var script_entries = try loadScripts(arena, config.scripts, script_aliases.items);
+    var script_entries = try loadScripts(io, arena, config.scripts, script_aliases.items);
     defer {
         for (script_entries.items) |*entry| entry.ranges.deinit(arena);
         script_entries.deinit(arena);
@@ -286,8 +288,9 @@ pub fn main() !void {
         for (script_extensions_entries.items) |*entry| entry.ranges.deinit(arena);
         script_extensions_entries.deinit(arena);
     }
-    try loadScriptExtensions(arena, config.script_extensions, script_aliases.items, &script_extensions_entries);
+    try loadScriptExtensions(io, arena, config.script_extensions, script_aliases.items, &script_extensions_entries);
     try loadGeneralCategoryData(
+        io,
         arena,
         config.derived_general_category,
         &titlecase_letter_ranges,
@@ -322,6 +325,7 @@ pub fn main() !void {
     );
 
     try writeOutput(
+        io,
         config,
         letter_ranges.items,
         number_ranges.items,
@@ -382,8 +386,7 @@ pub fn main() !void {
     );
 }
 
-fn parseArgs(allocator: std.mem.Allocator) !Config {
-    const args = try std.process.argsAlloc(allocator);
+fn parseArgs(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !Config {
     if (args.len == 1 or hasHelpFlag(args[1..])) {
         try writeUsage();
         std.process.exit(0);
@@ -477,15 +480,15 @@ fn parseArgs(allocator: std.mem.Allocator) !Config {
 
     if (config.output.len == 0) return error.MissingArgument;
 
-    try ensureFileExists(config.unicode_data);
-    try ensureFileExists(config.prop_list);
-    try ensureFileExists(config.derived_core_properties);
-    try ensureFileExists(config.derived_general_category);
-    try ensureFileExists(config.scripts);
-    try ensureFileExists(config.script_extensions);
-    try ensureFileExists(config.property_value_aliases);
-    try ensureFileExists(config.emoji_data);
-    try ensureFileExists(config.case_folding);
+    try ensureFileExists(io, config.unicode_data);
+    try ensureFileExists(io, config.prop_list);
+    try ensureFileExists(io, config.derived_core_properties);
+    try ensureFileExists(io, config.derived_general_category);
+    try ensureFileExists(io, config.scripts);
+    try ensureFileExists(io, config.script_extensions);
+    try ensureFileExists(io, config.property_value_aliases);
+    try ensureFileExists(io, config.emoji_data);
+    try ensureFileExists(io, config.case_folding);
 
     return config;
 }
@@ -512,11 +515,12 @@ fn writeUsage() !void {
     , .{});
 }
 
-fn ensureFileExists(path: []const u8) !void {
-    std.fs.cwd().access(path, .{}) catch return error.FileNotFound;
+fn ensureFileExists(io: std.Io, path: []const u8) !void {
+    std.Io.Dir.cwd().access(io, path, .{}) catch return error.FileNotFound;
 }
 
 fn loadUnicodeData(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     letter_ranges: *std.ArrayList(Range),
@@ -528,14 +532,14 @@ fn loadUnicodeData(
     symbol_ranges: *std.ArrayList(Range),
     separator_ranges: *std.ArrayList(Range),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 64 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024 * 1024));
 
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     var range_start: ?u32 = null;
     var range_kind: ?CategoryKind = null;
 
     while (lines.next()) |line_raw| {
-        const line = std.mem.trimRight(u8, line_raw, "\r");
+        const line = std.mem.trimEnd(u8, line_raw, "\r");
         if (line.len == 0) continue;
 
         var fields = std.mem.splitScalar(u8, line, ';');
@@ -641,15 +645,16 @@ fn appendCategoryRange(
 }
 
 fn loadWhitespaceData(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     whitespace_ranges: *std.ArrayList(Range),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 16 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
 
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -667,27 +672,27 @@ fn loadWhitespaceData(
                 .start = try std.fmt.parseInt(u32, lhs[0..dots], 16),
                 .end = try std.fmt.parseInt(u32, lhs[dots + 2 ..], 16),
             }
-        else
-            blk: {
-                const cp = try std.fmt.parseInt(u32, lhs, 16);
-                break :blk Range{ .start = cp, .end = cp };
-            };
+        else blk: {
+            const cp = try std.fmt.parseInt(u32, lhs, 16);
+            break :blk Range{ .start = cp, .end = cp };
+        };
 
         try appendMergedRange(allocator, whitespace_ranges, range);
     }
 }
 
 fn loadNamedPropertyData(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     property_name: []const u8,
     ranges: *std.ArrayList(Range),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 32 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(32 * 1024 * 1024));
 
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -705,26 +710,26 @@ fn loadNamedPropertyData(
                 .start = try std.fmt.parseInt(u32, lhs[0..dots], 16),
                 .end = try std.fmt.parseInt(u32, lhs[dots + 2 ..], 16),
             }
-        else
-            blk: {
-                const cp = try std.fmt.parseInt(u32, lhs, 16);
-                break :blk Range{ .start = cp, .end = cp };
-            };
+        else blk: {
+            const cp = try std.fmt.parseInt(u32, lhs, 16);
+            break :blk Range{ .start = cp, .end = cp };
+        };
 
         try appendMergedRange(allocator, ranges, range);
     }
 }
 
 fn loadCaseFoldingData(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     mappings: *std.ArrayList(CaseFoldMapping),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 16 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
 
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -748,6 +753,7 @@ fn loadCaseFoldingData(
 }
 
 fn loadGeneralCategoryData(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     titlecase_letter_ranges: *std.ArrayList(Range),
@@ -780,11 +786,11 @@ fn loadGeneralCategoryData(
     unassigned_ranges: *std.ArrayList(Range),
     other_ranges: *std.ArrayList(Range),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 32 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(32 * 1024 * 1024));
 
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -802,11 +808,10 @@ fn loadGeneralCategoryData(
                 .start = try std.fmt.parseInt(u32, lhs[0..dots], 16),
                 .end = try std.fmt.parseInt(u32, lhs[dots + 2 ..], 16),
             }
-        else
-            blk: {
-                const cp = try std.fmt.parseInt(u32, lhs, 16);
-                break :blk Range{ .start = cp, .end = cp };
-            };
+        else blk: {
+            const cp = try std.fmt.parseInt(u32, lhs, 16);
+            break :blk Range{ .start = cp, .end = cp };
+        };
 
         switch (kind) {
             .titlecase_letter => try appendMergedRange(allocator, titlecase_letter_ranges, range),
@@ -858,16 +863,17 @@ fn loadGeneralCategoryData(
 }
 
 fn loadNamedScriptData(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     script_name: []const u8,
     ranges: *std.ArrayList(Range),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 32 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(32 * 1024 * 1024));
 
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -885,26 +891,26 @@ fn loadNamedScriptData(
                 .start = try std.fmt.parseInt(u32, lhs[0..dots], 16),
                 .end = try std.fmt.parseInt(u32, lhs[dots + 2 ..], 16),
             }
-        else
-            blk: {
-                const cp = try std.fmt.parseInt(u32, lhs, 16);
-                break :blk Range{ .start = cp, .end = cp };
-            };
+        else blk: {
+            const cp = try std.fmt.parseInt(u32, lhs, 16);
+            break :blk Range{ .start = cp, .end = cp };
+        };
 
         try appendMergedRange(allocator, ranges, range);
     }
 }
 
 fn loadScriptAliases(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
 ) !std.ArrayList(ScriptAlias) {
     var aliases: std.ArrayList(ScriptAlias) = .empty;
 
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 8 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(8 * 1024 * 1024));
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -928,16 +934,17 @@ fn loadScriptAliases(
 }
 
 fn loadScripts(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     aliases: []const ScriptAlias,
 ) !std.ArrayList(ScriptEntry) {
     var entries: std.ArrayList(ScriptEntry) = .empty;
 
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 16 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -954,11 +961,10 @@ fn loadScripts(
                 .start = try std.fmt.parseInt(u32, lhs[0..dots], 16),
                 .end = try std.fmt.parseInt(u32, lhs[dots + 2 ..], 16),
             }
-        else
-            blk: {
-                const cp = try std.fmt.parseInt(u32, lhs, 16);
-                break :blk Range{ .start = cp, .end = cp };
-            };
+        else blk: {
+            const cp = try std.fmt.parseInt(u32, lhs, 16);
+            break :blk Range{ .start = cp, .end = cp };
+        };
 
         const entry = try ensureScriptEntry(allocator, &entries, rhs, aliases);
         try appendMergedRange(allocator, &entry.ranges, range);
@@ -994,15 +1000,16 @@ fn cloneScriptEntries(
 }
 
 fn loadScriptExtensions(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     aliases: []const ScriptAlias,
     entries: *std.ArrayList(ScriptEntry),
 ) !void {
-    const bytes = try std.fs.cwd().readFileAlloc(allocator, path, 16 * 1024 * 1024);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(16 * 1024 * 1024));
     var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
     while (lines.next()) |line_raw| {
-        const line_trimmed = std.mem.trimRight(u8, line_raw, "\r");
+        const line_trimmed = std.mem.trimEnd(u8, line_raw, "\r");
         const line = if (std.mem.indexOfScalar(u8, line_trimmed, '#')) |index|
             std.mem.trim(u8, line_trimmed[0..index], " \t")
         else
@@ -1019,11 +1026,10 @@ fn loadScriptExtensions(
                 .start = try std.fmt.parseInt(u32, lhs[0..dots], 16),
                 .end = try std.fmt.parseInt(u32, lhs[dots + 2 ..], 16),
             }
-        else
-            blk: {
-                const cp = try std.fmt.parseInt(u32, lhs, 16);
-                break :blk Range{ .start = cp, .end = cp };
-            };
+        else blk: {
+            const cp = try std.fmt.parseInt(u32, lhs, 16);
+            break :blk Range{ .start = cp, .end = cp };
+        };
 
         var values = std.mem.tokenizeAny(u8, rhs, " \t");
         while (values.next()) |short_name| {
@@ -1129,6 +1135,7 @@ fn appendMergedRange(
 }
 
 fn writeOutput(
+    io: std.Io,
     config: Config,
     letter_ranges: []const Range,
     number_ranges: []const Range,
@@ -1189,14 +1196,14 @@ fn writeOutput(
 ) !void {
     const output_path = config.output;
     if (std.fs.path.dirname(output_path)) |dir_path| {
-        try std.fs.cwd().makePath(dir_path);
+        try std.Io.Dir.cwd().createDirPath(io, dir_path);
     }
 
-    var file = try std.fs.cwd().createFile(output_path, .{ .truncate = true });
-    defer file.close();
+    var file = try std.Io.Dir.cwd().createFile(io, output_path, .{ .truncate = true });
+    defer file.close(io);
 
     var buf: [4096]u8 = undefined;
-    var writer = file.writer(&buf);
+    var writer = file.writer(io, &buf);
 
     try writer.interface.print("// Generated by tools/gen_unicode_props.zig\n", .{});
     try writer.interface.print("// Source inputs:\n", .{});

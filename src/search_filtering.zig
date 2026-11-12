@@ -18,6 +18,7 @@ pub const LoadedIgnore = struct {
 };
 
 pub fn filterEntries(
+    io: std.Io,
     allocator: std.mem.Allocator,
     root_path: []const u8,
     entries: []const zigrep.search.walk.Entry,
@@ -32,6 +33,7 @@ pub fn filterEntries(
 
     for (entries) |entry| {
         if (!try entryAllowed(
+            io,
             allocator,
             root_path,
             entry,
@@ -48,6 +50,7 @@ pub fn filterEntries(
 }
 
 pub fn entryAllowed(
+    io: std.Io,
     allocator: std.mem.Allocator,
     root_path: []const u8,
     entry: zigrep.search.walk.Entry,
@@ -60,11 +63,12 @@ pub fn entryAllowed(
     const relative = relativeGlobPath(root_path, entry.path);
     if (!zigrep.search.glob.allowsPath(globs, relative)) return false;
     if (!type_matcher.fileAllowed(include_types, exclude_types, relative)) return false;
-    if (try pathIsIgnored(allocator, entry.path, loaded_ignores)) return false;
+    if (try pathIsIgnored(io, allocator, entry.path, loaded_ignores)) return false;
     return true;
 }
 
 pub fn loadIgnoreMatchers(
+    io: std.Io,
     allocator: std.mem.Allocator,
     root_path: []const u8,
     options: CliOptions,
@@ -77,10 +81,10 @@ pub fn loadIgnoreMatchers(
 
     if (!options.no_ignore) {
         if (!options.no_ignore_vcs) {
-            try loadVcsIgnoreChain(allocator, &loaded, root_path, options.no_ignore_parent);
+            try loadVcsIgnoreChain(io, allocator, &loaded, root_path, options.no_ignore_parent);
         }
         for (options.ignore_files) |ignore_path| {
-            try loadExplicitIgnoreFile(allocator, &loaded, ignore_path);
+            try loadExplicitIgnoreFile(io, allocator, &loaded, ignore_path);
         }
     }
 
@@ -93,14 +97,18 @@ pub fn deinitLoadedIgnores(allocator: std.mem.Allocator, loaded: []LoadedIgnore)
 }
 
 fn pathIsIgnored(
+    io: std.Io,
     allocator: std.mem.Allocator,
     entry_path: []const u8,
     loaded_ignores: []const LoadedIgnore,
 ) !bool {
+    if (loaded_ignores.len == 0) return false;
+    const cwd = try std.process.currentPathAlloc(io, allocator);
+    defer allocator.free(cwd);
     var ignored = false;
 
     for (loaded_ignores) |loaded| {
-        const relative = try std.fs.path.relative(allocator, loaded.base_dir, entry_path);
+        const relative = try std.fs.path.relativeAlloc(allocator, cwd, null, loaded.base_dir, entry_path);
         defer allocator.free(relative);
         if (std.mem.startsWith(u8, relative, "..")) continue;
         if (loaded.matcher.matchResult(.{ .path = relative })) |matched_ignore| {
@@ -112,12 +120,13 @@ fn pathIsIgnored(
 }
 
 fn loadVcsIgnoreChain(
+    io: std.Io,
     allocator: std.mem.Allocator,
     loaded: *std.ArrayList(LoadedIgnore),
     root_path: []const u8,
     no_ignore_parent: bool,
 ) !void {
-    const search_dir = try resolveSearchDir(allocator, root_path);
+    const search_dir = try resolveSearchDir(io, allocator, root_path);
     defer allocator.free(search_dir);
 
     var dirs: std.ArrayList([]u8) = .empty;
@@ -141,22 +150,22 @@ fn loadVcsIgnoreChain(
     var index = dirs.items.len;
     while (index > 0) {
         index -= 1;
-        try loadImplicitIgnoreFileAtDir(allocator, loaded, dirs.items[index]);
+        try loadImplicitIgnoreFileAtDir(io, allocator, loaded, dirs.items[index]);
     }
 }
 
-fn resolveSearchDir(allocator: std.mem.Allocator, root_path: []const u8) ![]u8 {
-    const resolved = try std.fs.cwd().realpathAlloc(allocator, root_path);
+fn resolveSearchDir(io: std.Io, allocator: std.mem.Allocator, root_path: []const u8) ![:0]u8 {
+    const resolved = try std.Io.Dir.cwd().realPathFileAlloc(io, root_path, allocator);
     errdefer allocator.free(resolved);
 
-    if (std.fs.cwd().openDir(root_path, .{})) |dir_opened| {
+    if (std.Io.Dir.cwd().openDir(io, root_path, .{})) |dir_opened| {
         var dir = dir_opened;
-        dir.close();
+        dir.close(io);
         return resolved;
     } else |err| switch (err) {
         error.NotDir => {
             const dirname = std.fs.path.dirname(resolved) orelse ".";
-            const duped = try allocator.dupe(u8, dirname);
+            const duped = try allocator.dupeSentinel(u8, dirname, 0);
             allocator.free(resolved);
             return duped;
         },
@@ -165,6 +174,7 @@ fn resolveSearchDir(allocator: std.mem.Allocator, root_path: []const u8) ![]u8 {
 }
 
 fn loadImplicitIgnoreFileAtDir(
+    io: std.Io,
     allocator: std.mem.Allocator,
     loaded: *std.ArrayList(LoadedIgnore),
     dir_path: []const u8,
@@ -172,7 +182,7 @@ fn loadImplicitIgnoreFileAtDir(
     const ignore_path = try std.fs.path.join(allocator, &.{ dir_path, ".gitignore" });
     defer allocator.free(ignore_path);
 
-    const buffer = zigrep.search.io.readFileOwned(allocator, ignore_path, .{}) catch |err| switch (err) {
+    const buffer = zigrep.search.io.readFileOwned(io, allocator, ignore_path, .{}) catch |err| switch (err) {
         error.FileNotFound => return,
         else => return err,
     };
@@ -186,14 +196,15 @@ fn loadImplicitIgnoreFileAtDir(
 }
 
 fn loadExplicitIgnoreFile(
+    io: std.Io,
     allocator: std.mem.Allocator,
     loaded: *std.ArrayList(LoadedIgnore),
     ignore_path: []const u8,
 ) !void {
-    const resolved = try std.fs.cwd().realpathAlloc(allocator, ignore_path);
+    const resolved = try std.Io.Dir.cwd().realPathFileAlloc(io, ignore_path, allocator);
     defer allocator.free(resolved);
 
-    const buffer = try zigrep.search.io.readFileOwned(allocator, ignore_path, .{});
+    const buffer = try zigrep.search.io.readFileOwned(io, allocator, ignore_path, .{});
     defer buffer.deinit(allocator);
 
     const matcher = try zigrep.search.ignore.compile(allocator, buffer.bytes);

@@ -12,7 +12,7 @@ fn isPathOnlyReportMode(mode: ReportMode) bool {
     return mode == .files_with_matches or mode == .files_without_match;
 }
 
-fn shouldUseExplicitSingleFileDefaults(options: CliOptions) bool {
+fn shouldUseExplicitSingleFileDefaults(io: std.Io, options: CliOptions) bool {
     const traversal = options.traversal();
     const reporting = options.reporting();
     const hints = options.parseHints();
@@ -20,17 +20,17 @@ fn shouldUseExplicitSingleFileDefaults(options: CliOptions) bool {
     if (hints.used_default_path or traversal.paths.len != 1) return false;
 
     const stat = if (std.fs.path.isAbsolute(traversal.paths[0])) blk: {
-        const file = std.fs.openFileAbsolute(traversal.paths[0], .{}) catch return false;
-        defer file.close();
-        break :blk file.stat() catch return false;
-    } else std.fs.cwd().statFile(traversal.paths[0]) catch return false;
+        const file = std.Io.Dir.openFileAbsolute(io, traversal.paths[0], .{}) catch return false;
+        defer file.close(io);
+        break :blk file.stat(io) catch return false;
+    } else std.Io.Dir.cwd().statFile(io, traversal.paths[0], .{}) catch return false;
     return stat.kind == .file;
 }
 
-pub fn effectivePathSearchOptions(options: CliOptions) CliOptions {
+pub fn effectivePathSearchOptions(io: std.Io, options: CliOptions) CliOptions {
     var effective = options;
     const hints = options.parseHints();
-    if (!shouldUseExplicitSingleFileDefaults(options)) return effective;
+    if (!shouldUseExplicitSingleFileDefaults(io, options)) return effective;
 
     if (!hints.filename_flag_seen) effective.output.with_filename = false;
     if (!hints.line_number_flag_seen) effective.output.line_number = false;

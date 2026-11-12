@@ -7,17 +7,16 @@ test "runCli multiline mode prints merged multiline blocks in normal text output
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "zero\n" ++
+        .data = "zero\n" ++
             "abc\n" ++
             "defxxxabc\n" ++
             "defxxx\n" ++
             "tail\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "abc\\ndef", root_path });
@@ -34,10 +33,9 @@ test "runCli multiline only-matching mode prints each exact multiline match" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "zero\n" ++
+        .data = "zero\n" ++
             "abc\n" ++
             "def\n" ++
             "abc\n" ++
@@ -45,7 +43,7 @@ test "runCli multiline only-matching mode prints each exact multiline match" {
             "tail\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "--only-matching", "abc\\ndef", root_path });
@@ -63,17 +61,16 @@ test "runCli multiline count mode counts multiline matches" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "abc\n" ++
+        .data = "abc\n" ++
             "def\n" ++
             "gap\n" ++
             "abc\n" ++
             "def\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "--count", "abc\\ndef", root_path });
@@ -90,10 +87,9 @@ test "runCli multiline context mode expands around merged blocks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "before\n" ++
+        .data = "before\n" ++
             "abc\n" ++
             "def\n" ++
             "after\n" ++
@@ -104,7 +100,7 @@ test "runCli multiline context mode expands around merged blocks" {
             "tail\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "-C", "1", "abc\\ndef", root_path });
@@ -126,16 +122,15 @@ test "runCli multiline json mode emits ripgrep-style block events with submatche
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "abc\n" ++
+        .data = "abc\n" ++
             "def\n" ++
             "abc\n" ++
             "def\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "--json", "abc\\ndef", root_path });
@@ -159,14 +154,13 @@ test "runCli multiline heading on one explicit file follows ripgrep and suppress
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "abc\n" ++
+        .data = "abc\n" ++
             "def\n",
     });
 
-    const file_path = try tmp.dir.realpathAlloc(testing.allocator, "multi.txt");
+    const file_path = try tmp.dir.realPathFileAlloc(std.testing.io, "multi.txt", testing.allocator);
     defer testing.allocator.free(file_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "--heading", "abc\\ndef", file_path });
@@ -182,17 +176,16 @@ test "runCli multiline mode keeps leftmost non-overlapping behavior for overlapp
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "pre\n" ++
+        .data = "pre\n" ++
             "abc\n" ++
             "abc\n" ++
             "abc\n" ++
             "post\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "abc\\nabc", root_path });
@@ -209,14 +202,13 @@ test "runCli multiline mode merges adjacent match groups without duplicating lin
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "abc\n" ++
+        .data = "abc\n" ++
             "abc\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "abc\\n", root_path });
@@ -233,14 +225,13 @@ test "runCli multiline mode keeps dot from matching newline without dotall" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "a\n" ++
+        .data = "a\n" ++
             "b\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "a.b", root_path });
@@ -257,14 +248,13 @@ test "runCli multiline dotall makes dot match newline" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "a\n" ++
+        .data = "a\n" ++
             "b\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "--multiline-dotall", "a.b", root_path });
@@ -281,16 +271,15 @@ test "runCli multiline buffered mode matches normal full-buffer output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "multi.txt",
-        .data =
-            "zero\n" ++
+        .data = "zero\n" ++
             "abc\n" ++
             "def\n" ++
             "tail\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const default_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "-U", "abc\\ndef", root_path });
@@ -311,33 +300,30 @@ test "runCli multiline output stays consistent across sequential and parallel se
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8.txt",
-        .data =
-            "lead\n" ++
+        .data = "lead\n" ++
             "abc\n" ++
             "def\n" ++
             "tail\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "invalid.bin",
-        .data =
-            "xx\xff\n" ++
+        .data = "xx\xff\n" ++
             "abc\n" ++
             "def\n" ++
             "yy\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16le.txt",
-        .data =
-            "\xff\xfe" ++
+        .data = "\xff\xfe" ++
             "l\x00e\x00a\x00d\x00\n\x00" ++
             "a\x00b\x00c\x00\n\x00" ++
             "d\x00e\x00f\x00\n\x00" ++
             "t\x00a\x00i\x00l\x00\n\x00",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const sequential = try cli_test_support.runCliCaptured(testing.allocator, &.{
@@ -374,33 +360,30 @@ test "runCli multiline output stays consistent across buffered and mmap reads" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8.txt",
-        .data =
-            "lead\n" ++
+        .data = "lead\n" ++
             "abc\n" ++
             "def\n" ++
             "tail\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "invalid.bin",
-        .data =
-            "xx\xff\n" ++
+        .data = "xx\xff\n" ++
             "abc\n" ++
             "def\n" ++
             "yy\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16le.txt",
-        .data =
-            "\xff\xfe" ++
+        .data = "\xff\xfe" ++
             "l\x00e\x00a\x00d\x00\n\x00" ++
             "a\x00b\x00c\x00\n\x00" ++
             "d\x00e\x00f\x00\n\x00" ++
             "t\x00a\x00i\x00l\x00\n\x00",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const buffered = try cli_test_support.runCliCaptured(testing.allocator, &.{

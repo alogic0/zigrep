@@ -11,16 +11,16 @@ test "runSearch parallel path preserves heading groups" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "one.txt",
         .data = "needle one\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "two.txt",
         .data = "needle two\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var stdout_capture: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -28,7 +28,7 @@ test "runSearch parallel path preserves heading groups" {
     var stderr_capture: std.Io.Writer.Allocating = .init(testing.allocator);
     defer stderr_capture.deinit();
 
-    const exit_code = try runner.runSearch(testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
+    const exit_code = try runner.runSearch(std.testing.io, testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
         .pattern = "needle",
         .paths = &.{root_path},
         .parallel_jobs = 4,
@@ -47,16 +47,16 @@ test "runSearch parallel path prints every matching line from one file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "one.txt",
         .data = "needle one\nneedle again\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "two.txt",
         .data = "needle two\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var stdout_capture: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -64,7 +64,7 @@ test "runSearch parallel path prints every matching line from one file" {
     var stderr_capture: std.Io.Writer.Allocating = .init(testing.allocator);
     defer stderr_capture.deinit();
 
-    const exit_code = try runner.runSearch(testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
+    const exit_code = try runner.runSearch(std.testing.io, testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
         .pattern = "needle",
         .paths = &.{root_path},
         .parallel_jobs = 2,
@@ -99,7 +99,7 @@ test "searchEntriesSequential warns and skips unreadable files" {
         },
     };
 
-    const result = try runner.searchEntriesSequential(testing.allocator, &stdout_capture.writer, &stderr_capture.writer, &entries, .{
+    const result = try runner.searchEntriesSequential(std.testing.io, testing.allocator, &stdout_capture.writer, &stderr_capture.writer, &entries, .{
         .pattern = "needle",
         .paths = &.{"."},
     });
@@ -171,20 +171,20 @@ test "runSearch reports matches across files on the parallel path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "one.txt",
         .data = "needle one\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "two.txt",
         .data = "needle two\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "three.txt",
         .data = "no hit here\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var stdout_capture: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -192,7 +192,7 @@ test "runSearch reports matches across files on the parallel path" {
     var stderr_capture: std.Io.Writer.Allocating = .init(testing.allocator);
     defer stderr_capture.deinit();
 
-    const exit_code = try runner.runSearch(testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
+    const exit_code = try runner.runSearch(std.testing.io, testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
         .pattern = "needle",
         .paths = &.{root_path},
         .parallel_jobs = 2,
@@ -210,16 +210,16 @@ test "runSearch buffered output stays identical to the default path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "one.txt",
         .data = "needle one\nneedle two\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "two.txt",
         .data = "xx\xffneedleyy\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var default_stdout: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -227,7 +227,7 @@ test "runSearch buffered output stays identical to the default path" {
     var default_stderr: std.Io.Writer.Allocating = .init(testing.allocator);
     defer default_stderr.deinit();
 
-    const default_exit = try runner.runSearch(testing.allocator, &default_stdout.writer, &default_stderr.writer, .{
+    const default_exit = try runner.runSearch(std.testing.io, testing.allocator, &default_stdout.writer, &default_stderr.writer, .{
         .pattern = "needle",
         .paths = &.{root_path},
         .parallel_jobs = 1,
@@ -238,7 +238,7 @@ test "runSearch buffered output stays identical to the default path" {
     var buffered_stderr: std.Io.Writer.Allocating = .init(testing.allocator);
     defer buffered_stderr.deinit();
 
-    const buffered_exit = try runner.runSearch(testing.allocator, &buffered_stdout.writer, &buffered_stderr.writer, .{
+    const buffered_exit = try runner.runSearch(std.testing.io, testing.allocator, &buffered_stdout.writer, &buffered_stderr.writer, .{
         .pattern = "needle",
         .paths = &.{root_path},
         .parallel_jobs = 1,
@@ -256,24 +256,23 @@ test "runSearch output stays identical across allocator and output modes on mixe
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "plain.txt",
         .data = "needle one\nskip\nneedle two\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "invalid.bin",
         .data = "xx\xffneedleyy\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf16le.txt",
-        .data =
-            "\xff\xfe" ++
+        .data = "\xff\xfe" ++
             "n\x00e\x00e\x00d\x00l\x00e\x00 \x00u\x00n\x00o\x00\n\x00" ++
             "s\x00k\x00i\x00p\x00\n\x00" ++
             "n\x00e\x00e\x00d\x00l\x00e\x00 \x00d\x00o\x00s\x00\n\x00",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const modes = [_]CliOptions{
@@ -318,6 +317,7 @@ test "runSearch output stays identical across allocator and output modes on mixe
         defer stderr_capture.deinit();
 
         const exit_code = try runner.runSearch(
+            std.testing.io,
             testing.allocator,
             &stdout_capture.writer,
             &stderr_capture.writer,
@@ -342,16 +342,16 @@ test "runSearch sort path disables parallel reordering and sorts descending" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "a.txt",
         .data = "needle one\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "b.txt",
         .data = "needle two\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var stdout_capture: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -359,7 +359,7 @@ test "runSearch sort path disables parallel reordering and sorts descending" {
     var stderr_capture: std.Io.Writer.Allocating = .init(testing.allocator);
     defer stderr_capture.deinit();
 
-    const exit_code = try runner.runSearch(testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
+    const exit_code = try runner.runSearch(std.testing.io, testing.allocator, &stdout_capture.writer, &stderr_capture.writer, .{
         .pattern = "needle",
         .paths = &.{root_path},
         .parallel_jobs = 4,
@@ -380,12 +380,12 @@ test "runSearch reports creation-time-unavailable sort" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "a.txt",
         .data = "needle one\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var stdout_capture: std.Io.Writer.Allocating = .init(testing.allocator);
@@ -394,6 +394,7 @@ test "runSearch reports creation-time-unavailable sort" {
     defer stderr_capture.deinit();
 
     try testing.expectError(error.CreationTimeUnavailable, runner.runSearch(
+        std.testing.io,
         testing.allocator,
         &stdout_capture.writer,
         &stderr_capture.writer,

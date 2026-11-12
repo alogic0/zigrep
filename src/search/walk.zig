@@ -30,23 +30,25 @@ pub const Entry = struct {
 pub const WalkError = error{
     OutOfMemory,
     StopWalk,
-    CurrentWorkingDirectoryUnlinked,
-} || std.fs.Dir.OpenError || std.fs.Dir.StatFileError || std.fs.Dir.AccessError || std.fs.Dir.Iterator.Error || std.fs.Dir.RealPathError;
+} || std.process.CurrentPathAllocError || std.Io.Dir.OpenError || std.Io.Dir.StatFileError || std.Io.Dir.AccessError || std.Io.Dir.Iterator.Error || std.Io.Dir.RealPathFileAllocError;
 
-const VisitedDirs = std.StringHashMapUnmanaged(void);
+// Keep the sentinel-bearing allocation in the value; hash-map keys erase it.
+const VisitedDirs = std.StringHashMapUnmanaged([:0]const u8);
 const NoopWarningHandler = struct {
     pub fn warn(_: @This(), _: []const u8, _: anyerror) void {}
 };
 
 pub fn collectFiles(
+    io: std.Io,
     allocator: std.mem.Allocator,
     root_path: []const u8,
     options: WalkOptions,
 ) WalkError![]Entry {
-    return collectFilesWithWarnings(allocator, root_path, options, NoopWarningHandler{});
+    return collectFilesWithWarnings(io, allocator, root_path, options, NoopWarningHandler{});
 }
 
 pub fn collectFilesWithWarnings(
+    io: std.Io,
     allocator: std.mem.Allocator,
     root_path: []const u8,
     options: WalkOptions,
@@ -58,7 +60,7 @@ pub fn collectFilesWithWarnings(
         files.deinit(allocator);
     }
 
-    try walk(allocator, root_path, options, Walker{
+    try walk(io, allocator, root_path, options, Walker{
         .allocator = allocator,
         .context = &files,
         .visitFn = collectFileEntry,
@@ -68,6 +70,7 @@ pub fn collectFilesWithWarnings(
 }
 
 pub fn walk(
+    io: std.Io,
     allocator: std.mem.Allocator,
     root_path: []const u8,
     options: WalkOptions,
@@ -77,23 +80,23 @@ pub fn walk(
     var visited_dirs: VisitedDirs = .empty;
     defer deinitVisitedDirs(allocator, &visited_dirs);
 
-    const root_kind = try classifyPath(root_path);
+    const root_kind = try classifyPath(io, root_path);
     switch (root_kind) {
         .file => {
-            const stat = try std.fs.cwd().statFile(root_path);
+            const stat = try std.Io.Dir.cwd().statFile(io, root_path, .{});
             const owned = try allocator.dupe(u8, root_path);
             try visitor.visit(.{
                 .path = owned,
                 .kind = .file,
                 .depth = 0,
-                .accessed_ns = stat.atime,
-                .modified_ns = stat.mtime,
-                .changed_ns = stat.ctime,
+                .accessed_ns = (stat.atime orelse stat.mtime).nanoseconds,
+                .modified_ns = stat.mtime.nanoseconds,
+                .changed_ns = stat.ctime.nanoseconds,
             });
         },
-        .directory => try walkDir(allocator, root_path, options, 0, false, &visited_dirs, visitor, warning_handler),
+        .directory => try walkDir(io, allocator, root_path, options, 0, false, &visited_dirs, visitor, warning_handler),
         .symlink => if (options.follow_symlinks) {
-            try walkFollowedPath(allocator, root_path, options, 0, false, &visited_dirs, visitor, warning_handler);
+            try walkFollowedPath(io, allocator, root_path, options, 0, false, &visited_dirs, visitor, warning_handler);
         },
         .other => {},
     }
@@ -118,6 +121,7 @@ fn collectFileEntry(allocator: std.mem.Allocator, files: *std.ArrayList(Entry), 
 }
 
 fn walkDir(
+    io: std.Io,
     allocator: std.mem.Allocator,
     dir_path: []const u8,
     options: WalkOptions,
@@ -127,19 +131,19 @@ fn walkDir(
     visitor: anytype,
     warning_handler: anytype,
 ) WalkError!void {
-    if (!try rememberVisitedDir(allocator, visited_dirs, dir_path, allow_warn_skip, warning_handler)) return;
+    if (!try rememberVisitedDir(io, allocator, visited_dirs, dir_path, allow_warn_skip, warning_handler)) return;
 
-    var dir = std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch |err| {
+    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch |err| {
         if (allow_warn_skip and shouldWarnAndSkipTraversalError(err)) {
             warning_handler.warn(dir_path, err);
             return;
         }
         return err;
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var iter = dir.iterate();
-    while (try iter.next()) |child| {
+    while (try iter.next(io)) |child| {
         if (!options.include_hidden and isHidden(child.name)) continue;
 
         const child_path = try std.fs.path.join(allocator, &.{ dir_path, child.name });
@@ -150,7 +154,7 @@ fn walkDir(
 
         switch (kind) {
             .file => {
-                const stat = std.fs.cwd().statFile(child_path) catch |err| {
+                const stat = std.Io.Dir.cwd().statFile(io, child_path, .{}) catch |err| {
                     if (shouldWarnAndSkipTraversalError(err)) {
                         warning_handler.warn(child_path, err);
                         continue;
@@ -162,20 +166,20 @@ fn walkDir(
                     .path = owned,
                     .kind = .file,
                     .depth = child_depth,
-                    .accessed_ns = stat.atime,
-                    .modified_ns = stat.mtime,
-                    .changed_ns = stat.ctime,
+                    .accessed_ns = (stat.atime orelse stat.mtime).nanoseconds,
+                    .modified_ns = stat.mtime.nanoseconds,
+                    .changed_ns = stat.ctime.nanoseconds,
                 });
             },
             .directory => {
                 if (options.max_depth) |max_depth| {
                     if (child_depth > max_depth) continue;
                 }
-                try walkDir(allocator, child_path, options, child_depth, true, visited_dirs, visitor, warning_handler);
+                try walkDir(io, allocator, child_path, options, child_depth, true, visited_dirs, visitor, warning_handler);
             },
             .symlink => {
                 if (options.follow_symlinks) {
-                    try walkFollowedPath(allocator, child_path, options, child_depth, true, visited_dirs, visitor, warning_handler);
+                    try walkFollowedPath(io, allocator, child_path, options, child_depth, true, visited_dirs, visitor, warning_handler);
                 }
             },
             .other => {},
@@ -184,6 +188,7 @@ fn walkDir(
 }
 
 fn walkFollowedPath(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     options: WalkOptions,
@@ -193,7 +198,7 @@ fn walkFollowedPath(
     visitor: anytype,
     warning_handler: anytype,
 ) WalkError!void {
-    const kind = classifyPath(path) catch |err| {
+    const kind = classifyPath(io, path) catch |err| {
         if (allow_warn_skip and shouldWarnAndSkipTraversalError(err)) {
             warning_handler.warn(path, err);
             return;
@@ -202,7 +207,7 @@ fn walkFollowedPath(
     };
     switch (kind) {
         .file => {
-            const stat = std.fs.cwd().statFile(path) catch |err| {
+            const stat = std.Io.Dir.cwd().statFile(io, path, .{}) catch |err| {
                 if (allow_warn_skip and shouldWarnAndSkipTraversalError(err)) {
                     warning_handler.warn(path, err);
                     return;
@@ -214,29 +219,30 @@ fn walkFollowedPath(
                 .path = owned,
                 .kind = .file,
                 .depth = depth,
-                .accessed_ns = stat.atime,
-                .modified_ns = stat.mtime,
-                .changed_ns = stat.ctime,
+                .accessed_ns = (stat.atime orelse stat.mtime).nanoseconds,
+                .modified_ns = stat.mtime.nanoseconds,
+                .changed_ns = stat.ctime.nanoseconds,
             });
         },
         .directory => {
             if (options.max_depth) |max_depth| {
                 if (depth > max_depth) return;
             }
-            try walkDir(allocator, path, options, depth, allow_warn_skip, visited_dirs, visitor, warning_handler);
+            try walkDir(io, allocator, path, options, depth, allow_warn_skip, visited_dirs, visitor, warning_handler);
         },
         else => {},
     }
 }
 
 fn rememberVisitedDir(
+    io: std.Io,
     allocator: std.mem.Allocator,
     visited_dirs: *VisitedDirs,
     dir_path: []const u8,
     allow_warn_skip: bool,
     warning_handler: anytype,
 ) WalkError!bool {
-    const canonical = std.fs.cwd().realpathAlloc(allocator, dir_path) catch |err| {
+    const canonical = std.Io.Dir.cwd().realPathFileAlloc(io, dir_path, allocator) catch |err| {
         if (allow_warn_skip and shouldWarnAndSkipTraversalError(err)) {
             warning_handler.warn(dir_path, err);
             return false;
@@ -250,7 +256,7 @@ fn rememberVisitedDir(
         allocator.free(canonical);
         return false;
     }
-    gop.value_ptr.* = {};
+    gop.value_ptr.* = canonical;
     return true;
 }
 
@@ -267,13 +273,13 @@ fn shouldWarnAndSkipTraversalError(err: anyerror) bool {
 }
 
 fn deinitVisitedDirs(allocator: std.mem.Allocator, visited_dirs: *VisitedDirs) void {
-    var it = visited_dirs.keyIterator();
-    while (it.next()) |key| allocator.free(key.*);
+    var it = visited_dirs.valueIterator();
+    while (it.next()) |path| allocator.free(path.*);
     visited_dirs.deinit(allocator);
 }
 
-fn classifyPath(path: []const u8) WalkError!EntryKind {
-    const stat = try std.fs.cwd().statFile(path);
+fn classifyPath(io: std.Io, path: []const u8) WalkError!EntryKind {
+    const stat = try std.Io.Dir.cwd().statFile(io, path, .{});
     return switch (stat.kind) {
         .file => .file,
         .directory => .directory,
@@ -282,7 +288,7 @@ fn classifyPath(path: []const u8) WalkError!EntryKind {
     };
 }
 
-fn entryKind(kind: std.fs.File.Kind) EntryKind {
+fn entryKind(kind: std.Io.File.Kind) EntryKind {
     return switch (kind) {
         .file => .file,
         .directory => .directory,
@@ -301,15 +307,15 @@ test "walk collects files recursively" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.makePath("src/nested");
-    try tmp.dir.writeFile(.{ .sub_path = "root.txt", .data = "root" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/lib.zig", .data = "lib" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/nested/mod.zig", .data = "mod" });
+    try tmp.dir.createDirPath(std.testing.io, "src/nested");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "root.txt", .data = "root" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/lib.zig", .data = "lib" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/nested/mod.zig", .data = "mod" });
 
-    const root_path = try std.fs.path.join(testing.allocator, &.{ tmp.dir.realpathAlloc(testing.allocator, ".") catch unreachable });
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
-    const entries = try collectFiles(testing.allocator, root_path, .{});
+    const entries = try collectFiles(std.testing.io, testing.allocator, root_path, .{});
     defer {
         for (entries) |entry| entry.deinit(testing.allocator);
         testing.allocator.free(entries);
@@ -324,15 +330,15 @@ test "walk honors max depth and hidden filtering" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.makePath("src/deep");
-    try tmp.dir.writeFile(.{ .sub_path = ".hidden", .data = "hidden" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/visible.txt", .data = "visible" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/deep/file.txt", .data = "deep" });
+    try tmp.dir.createDirPath(std.testing.io, "src/deep");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".hidden", .data = "hidden" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/visible.txt", .data = "visible" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/deep/file.txt", .data = "deep" });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
-    const shallow = try collectFiles(testing.allocator, root_path, .{ .max_depth = 1 });
+    const shallow = try collectFiles(std.testing.io, testing.allocator, root_path, .{ .max_depth = 1 });
     defer {
         for (shallow) |entry| entry.deinit(testing.allocator);
         testing.allocator.free(shallow);
@@ -341,7 +347,7 @@ test "walk honors max depth and hidden filtering" {
     try testing.expectEqual(@as(usize, 1), shallow.len);
     try testing.expect(std.mem.endsWith(u8, shallow[0].path, "visible.txt"));
 
-    const with_hidden = try collectFiles(testing.allocator, root_path, .{ .include_hidden = true });
+    const with_hidden = try collectFiles(std.testing.io, testing.allocator, root_path, .{ .include_hidden = true });
     defer {
         for (with_hidden) |entry| entry.deinit(testing.allocator);
         testing.allocator.free(with_hidden);
@@ -362,14 +368,14 @@ test "walk follow mode avoids symlink directory cycles" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.makePath("root/sub");
-    try tmp.dir.writeFile(.{ .sub_path = "root/sub/file.txt", .data = "loop safe" });
-    try tmp.dir.symLink("..", "root/sub/parent-link", .{ .is_directory = true });
+    try tmp.dir.createDirPath(std.testing.io, "root/sub");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "root/sub/file.txt", .data = "loop safe" });
+    try tmp.dir.symLink(std.testing.io, "..", "root/sub/parent-link", .{ .is_directory = true });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, "root");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, "root", testing.allocator);
     defer testing.allocator.free(root_path);
 
-    const entries = try collectFiles(testing.allocator, root_path, .{ .follow_symlinks = true });
+    const entries = try collectFiles(std.testing.io, testing.allocator, root_path, .{ .follow_symlinks = true });
     defer {
         for (entries) |entry| entry.deinit(testing.allocator);
         testing.allocator.free(entries);
@@ -399,22 +405,22 @@ test "walk can warn and skip unreadable child directories" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.makePath("root/blocked");
-    try tmp.dir.writeFile(.{ .sub_path = "root/visible.txt", .data = "visible" });
-    try tmp.dir.writeFile(.{ .sub_path = "root/blocked/secret.txt", .data = "secret" });
+    try tmp.dir.createDirPath(std.testing.io, "root/blocked");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "root/visible.txt", .data = "visible" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "root/blocked/secret.txt", .data = "secret" });
 
-    var blocked = try tmp.dir.openDir("root/blocked", .{});
-    defer blocked.close();
-    try blocked.chmod(0);
-    defer blocked.chmod(0o755) catch {};
+    var blocked = try tmp.dir.openDir(std.testing.io, "root/blocked", .{ .iterate = true });
+    defer blocked.close(std.testing.io);
+    try blocked.setPermissions(std.testing.io, .fromMode(0));
+    defer blocked.setPermissions(std.testing.io, .fromMode(0o755)) catch {};
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, "root");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, "root", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var warning_capture: std.Io.Writer.Allocating = .init(testing.allocator);
     defer warning_capture.deinit();
 
-    const entries = try collectFilesWithWarnings(testing.allocator, root_path, .{}, WarningCapture{
+    const entries = try collectFilesWithWarnings(std.testing.io, testing.allocator, root_path, .{}, WarningCapture{
         .writer = &warning_capture,
     });
     defer {
@@ -445,16 +451,16 @@ test "walk visitor can stop traversal early" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.makePath("src/nested");
-    try tmp.dir.writeFile(.{ .sub_path = "one.txt", .data = "one" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/two.txt", .data = "two" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/nested/three.txt", .data = "three" });
+    try tmp.dir.createDirPath(std.testing.io, "src/nested");
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "one.txt", .data = "one" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/two.txt", .data = "two" });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "src/nested/three.txt", .data = "three" });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     var count: usize = 0;
-    walk(testing.allocator, root_path, .{}, StopAfterFirst{
+    walk(std.testing.io, testing.allocator, root_path, .{}, StopAfterFirst{
         .allocator = testing.allocator,
         .count = &count,
     }, NoopWarningHandler{}) catch |err| switch (err) {

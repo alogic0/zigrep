@@ -16,6 +16,7 @@ pub const CliOptions = command.CliOptions;
 pub const SearchResult = search_result.SearchResult;
 
 pub fn searchEntriesParallel(
+    io: std.Io,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     entries: []const zigrep.search.walk.Entry,
@@ -51,6 +52,7 @@ pub fn searchEntriesParallel(
     };
 
     const Context = struct {
+        io: std.Io,
         stderr: *std.Io.Writer,
         entries: []const zigrep.search.walk.Entry,
         matcher: command.MatchOptions,
@@ -60,14 +62,16 @@ pub fn searchEntriesParallel(
         next_index: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
         result_reports: []?StoredOutput,
         first_error: ?anyerror = null,
+        failed: std.atomic.Value(bool) = .init(false),
         warning_count: usize = 0,
-        error_mutex: std.Thread.Mutex = .{},
-        warning_mutex: std.Thread.Mutex = .{},
+        error_mutex: std.Io.Mutex = .init,
+        warning_mutex: std.Io.Mutex = .init,
 
         fn setError(self: *@This(), err: anyerror) void {
-            self.error_mutex.lock();
-            defer self.error_mutex.unlock();
+            self.error_mutex.lockUncancelable(self.io);
+            defer self.error_mutex.unlock(self.io);
             if (self.first_error == null) self.first_error = err;
+            self.failed.store(true, .release);
         }
 
         fn runWorker(self: *@This()) void {
@@ -83,7 +87,7 @@ pub fn searchEntriesParallel(
             defer searcher.deinit();
 
             while (true) {
-                if (self.first_error != null) return;
+                if (self.failed.load(.acquire)) return;
 
                 const start = self.next_index.fetchAdd(self.schedule.chunk_size, .monotonic);
                 if (start >= self.entries.len) return;
@@ -108,10 +112,13 @@ pub fn searchEntriesParallel(
             var file_arena_state = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
             defer file_arena_state.deinit();
             const file_allocator = file_arena_state.allocator();
+            var warnings: std.Io.Writer.Allocating = .init(file_allocator);
+            defer warnings.deinit();
             var entry_output = search_entry_runner.searchEntryToOwnedOutput(
+                self.io,
                 file_allocator,
                 std.heap.smp_allocator,
-                self.stderr,
+                &warnings.writer,
                 searcher,
                 entry,
                 self.entry_options,
@@ -121,9 +128,11 @@ pub fn searchEntriesParallel(
             };
             errdefer entry_output.deinit(std.heap.smp_allocator);
             if (entry_output.warning_emitted) {
-                self.warning_mutex.lock();
+                self.warning_mutex.lockUncancelable(self.io);
+                defer self.warning_mutex.unlock(self.io);
+                try self.stderr.writeAll(warnings.written());
                 self.warning_count += 1;
-                self.warning_mutex.unlock();
+                entry_output.deinit(std.heap.smp_allocator);
                 return;
             }
             if (entry_output.skipped_binary) {
@@ -155,8 +164,8 @@ pub fn searchEntriesParallel(
         }
 
         fn warnAndSkip(self: *@This(), path: []const u8, err: anyerror) !bool {
-            self.warning_mutex.lock();
-            defer self.warning_mutex.unlock();
+            self.warning_mutex.lockUncancelable(self.io);
+            defer self.warning_mutex.unlock(self.io);
             const skipped = try search_execution.warnAndSkipFileError(self.stderr, path, err);
             if (skipped) self.warning_count += 1;
             return skipped;
@@ -166,16 +175,12 @@ pub fn searchEntriesParallel(
     const result_reports = try worker_allocator.alloc(?StoredOutput, entries.len);
     defer worker_allocator.free(result_reports);
     @memset(result_reports, null);
+    defer for (result_reports) |maybe_report| {
+        if (maybe_report) |report| report.deinit();
+    };
 
-    var pool: std.Thread.Pool = undefined;
-    try pool.init(.{
-        .allocator = worker_allocator,
-        .n_jobs = schedule.worker_count,
-    });
-    defer pool.deinit();
-
-    var wait_group: std.Thread.WaitGroup = .{};
     var context = Context{
+        .io = io,
         .stderr = stderr,
         .entries = entries,
         .matcher = matcher,
@@ -185,24 +190,22 @@ pub fn searchEntriesParallel(
         .result_reports = result_reports,
     };
 
+    var workers: std.Io.Group = .init;
+    defer workers.cancel(io);
     for (0..schedule.worker_count) |_| {
-        pool.spawnWg(&wait_group, Context.runWorker, .{&context});
+        workers.concurrent(io, Context.runWorker, .{&context}) catch |err| switch (err) {
+            error.ConcurrencyUnavailable => context.runWorker(),
+        };
     }
-    wait_group.wait();
+    try workers.await(io);
 
-    if (context.first_error) |err| {
-        for (result_reports) |maybe_report| {
-            if (maybe_report) |report| report.deinit();
-        }
-        return err;
-    }
+    if (context.first_error) |err| return err;
 
     var result: SearchResult = .{ .matched = false };
     result.stats.warnings_emitted += context.warning_count;
     var wrote_heading_group = false;
     for (result_reports) |maybe_report| {
         if (maybe_report) |report| {
-            defer report.deinit();
             if (report.skipped_binary) {
                 result.stats.skipped_binary_files += 1;
                 continue;

@@ -395,7 +395,7 @@ fn shouldFoldCase(pattern: []const u8, case_mode: CaseMode) bool {
 }
 
 fn hirHasCaseFoldGroups(nodes: []const regex.hir.Node, node_id: regex.hir.NodeId) bool {
-    return switch (nodes[@intFromEnum(node_id)]) {
+    return switch (nodes[@backingInt(node_id)]) {
         .case_fold_group => true,
         .group => |group| hirHasCaseFoldGroups(nodes, group.child),
         .concat => |children| blk: {
@@ -416,7 +416,7 @@ fn hirHasCaseFoldGroups(nodes: []const regex.hir.Node, node_id: regex.hir.NodeId
 }
 
 fn hirHasScopedLineModes(nodes: []const regex.hir.Node, node_id: regex.hir.NodeId) bool {
-    return switch (nodes[@intFromEnum(node_id)]) {
+    return switch (nodes[@backingInt(node_id)]) {
         .dot => |dot| dot.matches_newline != null,
         .anchor_start => |anchor| anchor.multiline,
         .anchor_end => |anchor| anchor.multiline,
@@ -634,7 +634,7 @@ const BytePlanError = std.mem.Allocator.Error;
 const max_expanded_byte_class_range: u32 = 256;
 
 fn extractByteSearchPlan(allocator: std.mem.Allocator, hir: regex.Hir) BytePlanError!ByteSearchPlan {
-    return switch (hir.nodes[@intFromEnum(hir.root)]) {
+    return switch (hir.nodes[@backingInt(hir.root)]) {
         .alternation => |branches| blk: {
             var patterns: std.ArrayList(BytePattern) = .empty;
             defer patterns.deinit(allocator);
@@ -661,7 +661,7 @@ fn extractBytePattern(
     nodes: []const regex.hir.Node,
     root: regex.hir.NodeId,
 ) BytePlanError!?BytePattern {
-    return switch (nodes[@intFromEnum(root)]) {
+    return switch (nodes[@backingInt(root)]) {
         .empty => .{
             .mode = .contains,
             .terms = try allocator.alloc(ByteTerm, 0),
@@ -725,11 +725,11 @@ fn extractBytePattern(
             var start_index: usize = 0;
             var end_index: usize = children.len;
 
-            if (children.len > 0 and std.meta.activeTag(nodes[@intFromEnum(children[0])]) == .anchor_start and !nodes[@intFromEnum(children[0])].anchor_start.multiline) {
+            if (children.len > 0 and std.meta.activeTag(nodes[@backingInt(children[0])]) == .anchor_start and !nodes[@backingInt(children[0])].anchor_start.multiline) {
                 prefix_anchor = true;
                 start_index = 1;
             }
-            if (end_index > start_index and std.meta.activeTag(nodes[@intFromEnum(children[end_index - 1])]) == .anchor_end and !nodes[@intFromEnum(children[end_index - 1])].anchor_end.multiline) {
+            if (end_index > start_index and std.meta.activeTag(nodes[@backingInt(children[end_index - 1])]) == .anchor_end and !nodes[@backingInt(children[end_index - 1])].anchor_end.multiline) {
                 suffix_anchor = true;
                 end_index -= 1;
             }
@@ -789,7 +789,7 @@ fn appendNodeToByteTerms(
     terms: *std.ArrayList(ByteTerm),
     literal_bytes: *std.ArrayList(u8),
 ) BytePlanError!bool {
-    switch (nodes[@intFromEnum(node_id)]) {
+    switch (nodes[@backingInt(node_id)]) {
         .empty => {
             return true;
         },
@@ -887,7 +887,7 @@ fn extractRepeatableByteTerm(
     node_id: regex.hir.NodeId,
     quantifier: regex.hir.Quantifier,
 ) BytePlanError!?ByteTerm {
-    switch (nodes[@intFromEnum(node_id)]) {
+    switch (nodes[@backingInt(node_id)]) {
         .alternation => {
             const term = try extractAlternationByteTerm(allocator, nodes, node_id) orelse return null;
             var updated = term;
@@ -911,7 +911,7 @@ fn extractRepeatableByteTerm(
         else => {},
     }
 
-    const atom = switch (nodes[@intFromEnum(node_id)]) {
+    const atom = switch (nodes[@backingInt(node_id)]) {
         .literal => |cp| ByteAtom{ .literal = try dupeCodePointUtf8(allocator, cp) },
         .concat => |children| blk: {
             var pattern = try extractBytePattern(allocator, nodes, node_id) orelse return null;
@@ -979,7 +979,7 @@ fn extractAlternationByteTerm(
     nodes: []const regex.hir.Node,
     node_id: regex.hir.NodeId,
 ) BytePlanError!?ByteTerm {
-    const branches = switch (nodes[@intFromEnum(node_id)]) {
+    const branches = switch (nodes[@backingInt(node_id)]) {
         .alternation => |branches| branches,
         else => return null,
     };
@@ -3374,23 +3374,23 @@ test "reportFirstMatch stays aligned across buffered and mmap file reads" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "first line\n" ++
             "second line\n" ++
             "late needle here\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const file_path = try std.fs.path.join(testing.allocator, &.{ root_path, "sample.txt" });
     defer testing.allocator.free(file_path);
 
-    const buffered = try io.readFile(testing.allocator, file_path, .{ .strategy = .buffered });
-    defer buffered.deinit(testing.allocator);
+    const buffered = try io.readFile(std.testing.io, testing.allocator, file_path, .{ .strategy = .buffered });
+    defer buffered.deinit(std.testing.io, testing.allocator);
 
-    const mapped = try io.readFile(testing.allocator, file_path, .{ .strategy = .mmap });
-    defer mapped.deinit(testing.allocator);
+    const mapped = try io.readFile(std.testing.io, testing.allocator, file_path, .{ .strategy = .mmap });
+    defer mapped.deinit(std.testing.io, testing.allocator);
 
     const buffered_report = (try reportFirstMatch(
         testing.allocator,

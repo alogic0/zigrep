@@ -59,47 +59,52 @@ pub const OwnedBuffer = struct {
 
 pub const ReadBuffer = union(enum) {
     owned: OwnedBuffer,
-    mapped: struct {
-        bytes: []align(std.heap.page_size_min) const u8,
-    },
+    mapped: std.Io.File.MemoryMap,
 
     pub fn bytes(self: ReadBuffer) []const u8 {
         return switch (self) {
             .owned => |buffer| buffer.bytes,
-            .mapped => |mapping| mapping.bytes,
+            .mapped => |mapping| mapping.memory,
         };
     }
 
-    pub fn deinit(self: ReadBuffer, allocator: std.mem.Allocator) void {
+    pub fn deinit(self: ReadBuffer, io: std.Io, allocator: std.mem.Allocator) void {
         switch (self) {
             .owned => |buffer| buffer.deinit(allocator),
-            .mapped => |mapping| std.posix.munmap(mapping.bytes),
+            .mapped => |mapping| {
+                var owned_mapping = mapping;
+                owned_mapping.destroy(io);
+                mapping.file.close(io);
+            },
         }
     }
 };
 
 pub fn readFileOwned(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     options: ReadOptions,
 ) !OwnedBuffer {
-    const buffer = try readFile(allocator, path, options);
+    const buffer = try readFile(io, allocator, path, options);
     return switch (buffer) {
         .owned => |owned| owned,
-        .mapped => |mapping| .{
-            .bytes = try allocator.dupe(u8, mapping.bytes),
+        .mapped => |mapping| blk: {
+            defer buffer.deinit(io, allocator);
+            break :blk .{ .bytes = try allocator.dupe(u8, mapping.memory) };
         },
     };
 }
 
 pub fn readFile(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     options: ReadOptions,
 ) !ReadBuffer {
     return switch (options.strategy) {
-        .buffered => .{ .owned = try readFileBuffered(allocator, path, options.buffer_size) },
-        .mmap => try readFileMapped(allocator, path, options.buffer_size),
+        .buffered => .{ .owned = try readFileBuffered(io, allocator, path, options.buffer_size) },
+        .mmap => try readFileMapped(io, allocator, path, options.buffer_size),
     };
 }
 
@@ -169,31 +174,33 @@ pub fn decodeToUtf8Alloc(
     };
 }
 
-pub fn detectBinaryFile(path: []const u8, options: BinaryOptions) !BinaryDecision {
-    var file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+pub fn detectBinaryFile(io: std.Io, path: []const u8, options: BinaryOptions) !BinaryDecision {
+    var file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
 
     const sample_limit = @max(options.sample_limit, 1);
     var buffer = try std.heap.page_allocator.alloc(u8, sample_limit);
     defer std.heap.page_allocator.free(buffer);
 
-    const read_len = try file.readAll(buffer);
+    var reader = file.reader(io, &.{});
+    const read_len = try reader.interface.readSliceShort(buffer);
     return detectBinary(buffer[0..read_len], options);
 }
 
 fn readFileBuffered(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     buffer_size: usize,
 ) !OwnedBuffer {
-    var file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+    var file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
 
     const chunk_size = @max(buffer_size, 256);
     const source_buffer = try allocator.alloc(u8, chunk_size);
     defer allocator.free(source_buffer);
 
-    var reader = file.reader(source_buffer);
+    var reader = file.reader(io, source_buffer);
     const source = &reader.interface;
 
     var contents: std.ArrayList(u8) = .empty;
@@ -212,27 +219,27 @@ fn readFileBuffered(
 }
 
 fn readFileMapped(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     buffer_size: usize,
 ) !ReadBuffer {
-    var file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+    var file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    errdefer file.close(io);
 
-    const stat = try file.stat();
+    const stat = try file.stat(io);
     if (stat.kind != .file or stat.size == 0) {
-        return .{ .owned = try readFileBuffered(allocator, path, buffer_size) };
+        const buffer = try readFileBuffered(io, allocator, path, buffer_size);
+        file.close(io);
+        return .{ .owned = buffer };
     }
 
-    const mapped = try std.posix.mmap(
-        null,
-        @intCast(stat.size),
-        std.posix.PROT.READ,
-        .{ .TYPE = .PRIVATE },
-        file.handle,
-        0,
-    );
-    return .{ .mapped = .{ .bytes = mapped } };
+    const mapped = try file.createMemoryMap(io, .{
+        .len = @intCast(stat.size),
+        .protection = .{ .read = true, .write = false },
+        .populate = false,
+    });
+    return .{ .mapped = mapped };
 }
 
 fn isSuspiciousControl(byte: u8) bool {
@@ -342,11 +349,11 @@ test "binary detector treats NUL and repeated control bytes as binary" {
 test "binary detector obeys sampling limits" {
     const testing = std.testing;
 
-    const bytes = "text prefix" ++ [_]u8{ 0 } ++ "ignored suffix";
-    try testing.expectEqual(BinaryDecision.text, detectBinary(&bytes, .{
+    const bytes = "text prefix" ++ [_]u8{0} ++ "ignored suffix";
+    try testing.expectEqual(BinaryDecision.text, detectBinary(bytes, .{
         .sample_limit = 4,
     }));
-    try testing.expectEqual(BinaryDecision.binary, detectBinary(&bytes, .{
+    try testing.expectEqual(BinaryDecision.binary, detectBinary(bytes, .{
         .sample_limit = bytes.len,
     }));
 }
@@ -392,9 +399,9 @@ test "gzip decompressor converts gzip bytes to plain text" {
 
     const gzip_hello = [_]u8{
         0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x03,
-        0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf,
-        0x2f, 0xca, 0x49, 0xe1, 0x02, 0x00,
-        0xd5, 0xe0, 0x39, 0xb7, 0x0c, 0x00, 0x00, 0x00,
+        0xf3, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x28, 0xcf, 0x2f, 0xca,
+        0x49, 0xe1, 0x02, 0x00, 0xd5, 0xe0, 0x39, 0xb7, 0x0c, 0x00,
+        0x00, 0x00,
     };
 
     const decoded = (try decompressAlloc(testing.allocator, &gzip_hello)).?;
@@ -455,17 +462,17 @@ test "buffered I/O reads whole files into owned buffers" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "line one\nline two\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const file_path = try std.fs.path.join(testing.allocator, &.{ root_path, "sample.txt" });
     defer testing.allocator.free(file_path);
 
-    const buffer = try readFileOwned(testing.allocator, file_path, .{
+    const buffer = try readFileOwned(std.testing.io, testing.allocator, file_path, .{
         .strategy = .buffered,
         .buffer_size = 8,
     });
@@ -480,20 +487,20 @@ test "mmap strategy exposes mapped bytes for non-empty files" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "mapped.txt",
         .data = "mapped contents\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const file_path = try std.fs.path.join(testing.allocator, &.{ root_path, "mapped.txt" });
     defer testing.allocator.free(file_path);
 
-    const buffer = try readFile(testing.allocator, file_path, .{
+    const buffer = try readFile(std.testing.io, testing.allocator, file_path, .{
         .strategy = .mmap,
     });
-    defer buffer.deinit(testing.allocator);
+    defer buffer.deinit(std.testing.io, testing.allocator);
 
     try testing.expectEqualStrings("mapped contents\n", buffer.bytes());
 }
@@ -504,20 +511,20 @@ test "mmap strategy falls back for empty files" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "empty.txt",
         .data = "",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
     const file_path = try std.fs.path.join(testing.allocator, &.{ root_path, "empty.txt" });
     defer testing.allocator.free(file_path);
 
-    const buffer = try readFile(testing.allocator, file_path, .{
+    const buffer = try readFile(std.testing.io, testing.allocator, file_path, .{
         .strategy = .mmap,
     });
-    defer buffer.deinit(testing.allocator);
+    defer buffer.deinit(std.testing.io, testing.allocator);
 
     try testing.expectEqualStrings("", buffer.bytes());
     try testing.expectEqual(.owned, std.meta.activeTag(buffer));

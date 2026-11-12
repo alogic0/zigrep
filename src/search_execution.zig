@@ -32,13 +32,14 @@ pub fn warningMessage(err: anyerror) []const u8 {
 }
 
 pub fn prepareSearchBytes(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     bytes: []const u8,
     traversal: TraversalOptions,
 ) ![]const u8 {
     if (zigrep.search.preprocess.shouldApply(traversal.preprocessor, traversal.pre_globs, path)) {
-        return try zigrep.search.preprocess.runAlloc(allocator, traversal.preprocessor.?, path);
+        return try zigrep.search.preprocess.runAlloc(io, allocator, traversal.preprocessor.?, path);
     }
     if (!traversal.search_compressed) return bytes;
     return if (try zigrep.search.io.decompressAlloc(allocator, bytes)) |decoded| decoded else bytes;

@@ -75,14 +75,15 @@ fn sortEntries(entries: []zigrep.search.walk.Entry, options: CliOptions) void {
 }
 
 pub fn searchPath(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     root_path: []const u8,
     options: CliOptions,
     type_matcher: zigrep.search.types.Matcher,
-    sequentialFn: *const fn (std.mem.Allocator, *std.Io.Writer, *std.Io.Writer, []const zigrep.search.walk.Entry, CliOptions) anyerror!SearchResult,
-    parallelFn: *const fn (*std.Io.Writer, *std.Io.Writer, []const zigrep.search.walk.Entry, CliOptions, zigrep.search.schedule.Plan) anyerror!SearchResult,
+    sequentialFn: *const fn (std.Io, std.mem.Allocator, *std.Io.Writer, *std.Io.Writer, []const zigrep.search.walk.Entry, CliOptions) anyerror!SearchResult,
+    parallelFn: *const fn (std.Io, *std.Io.Writer, *std.Io.Writer, []const zigrep.search.walk.Entry, CliOptions, zigrep.search.schedule.Plan) anyerror!SearchResult,
 ) !SearchResult {
     try validateSortMode(options);
     const traversal = options.traversal();
@@ -97,7 +98,7 @@ pub fn searchPath(
         }
     };
 
-    const entries = try zigrep.search.walk.collectFilesWithWarnings(allocator, root_path, .{
+    const entries = try zigrep.search.walk.collectFilesWithWarnings(io, allocator, root_path, .{
         .include_hidden = traversal.include_hidden,
         .follow_symlinks = traversal.follow_symlinks,
         .max_depth = traversal.max_depth,
@@ -107,10 +108,11 @@ pub fn searchPath(
         allocator.free(entries);
     }
 
-    const loaded_ignores = try search_filtering.loadIgnoreMatchers(allocator, root_path, options);
+    const loaded_ignores = try search_filtering.loadIgnoreMatchers(io, allocator, root_path, options);
     defer search_filtering.deinitLoadedIgnores(allocator, loaded_ignores);
 
     const filtered_entries = try search_filtering.filterEntries(
+        io,
         allocator,
         root_path,
         entries,
@@ -127,14 +129,15 @@ pub fn searchPath(
         .requested_jobs = if (traversal.sort_mode == .none) traversal.parallel_jobs else 1,
     });
     var result = if (schedule.parallel)
-        try parallelFn(stdout, stderr, filtered_entries, options, schedule)
+        try parallelFn(io, stdout, stderr, filtered_entries, options, schedule)
     else
-        try sequentialFn(allocator, stdout, stderr, filtered_entries, options);
+        try sequentialFn(io, allocator, stdout, stderr, filtered_entries, options);
     result.stats.warnings_emitted += traversal_warning_count;
     return result;
 }
 
 pub fn listPathFiles(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
@@ -156,11 +159,12 @@ pub fn listPathFiles(
         }
     };
 
-    const loaded_ignores = try search_filtering.loadIgnoreMatchers(allocator, root_path, options);
+    const loaded_ignores = try search_filtering.loadIgnoreMatchers(io, allocator, root_path, options);
     defer search_filtering.deinitLoadedIgnores(allocator, loaded_ignores);
 
     if (reporting.quiet and traversal.sort_mode == .none) {
         const QuietVisitor = struct {
+            io: std.Io,
             allocator: std.mem.Allocator,
             root_path: []const u8,
             traversal: command.TraversalOptions,
@@ -171,6 +175,7 @@ pub fn listPathFiles(
             pub fn visit(self: @This(), entry: zigrep.search.walk.Entry) !void {
                 defer entry.deinit(self.allocator);
                 if (!try search_filtering.entryAllowed(
+                    self.io,
                     self.allocator,
                     self.root_path,
                     entry,
@@ -186,11 +191,12 @@ pub fn listPathFiles(
         };
 
         var listed: usize = 0;
-        zigrep.search.walk.walk(allocator, root_path, .{
+        zigrep.search.walk.walk(io, allocator, root_path, .{
             .include_hidden = traversal.include_hidden,
             .follow_symlinks = traversal.follow_symlinks,
             .max_depth = traversal.max_depth,
         }, QuietVisitor{
+            .io = io,
             .allocator = allocator,
             .root_path = root_path,
             .traversal = traversal,
@@ -204,7 +210,7 @@ pub fn listPathFiles(
         return listed;
     }
 
-    const entries = try zigrep.search.walk.collectFilesWithWarnings(allocator, root_path, .{
+    const entries = try zigrep.search.walk.collectFilesWithWarnings(io, allocator, root_path, .{
         .include_hidden = traversal.include_hidden,
         .follow_symlinks = traversal.follow_symlinks,
         .max_depth = traversal.max_depth,
@@ -215,6 +221,7 @@ pub fn listPathFiles(
     }
 
     const filtered_entries = try search_filtering.filterEntries(
+        io,
         allocator,
         root_path,
         entries,

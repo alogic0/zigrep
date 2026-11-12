@@ -14,58 +14,11 @@ The current intended app-facing execution entrypoint is:
 If you want to embed regex compilation and matching in your own Zig code, use
 `zigrep.regex`.
 
-## Importing `zigrep`
-
-To make `@import("zigrep")` work, your project must add `zigrep` as a Zig
-module in its `build.zig`.
-
-Minimal example:
-
-```zig
-const std = @import("std");
-
-pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
-    const optimize = b.standardOptimizeOption(.{});
-
-    const zigrep_mod = b.addModule("zigrep", .{
-        .root_source_file = b.path("../zigrep/src/root.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-
-    const exe = b.addExecutable(.{
-        .name = "demo",
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-
-    exe.root_module.addImport("zigrep", zigrep_mod);
-    b.installArtifact(exe);
-}
-```
-
-After that, your Zig source can import `zigrep` normally:
-
-At the top level:
-
-```zig
-const std = @import("std");
-const zigrep = @import("zigrep");
-```
-
-Practical note:
-
-- your build must define a module named `zigrep`
-- the most reliable setup today is to use `src/root.zig` as the module root
-- if you want dependency management instead of a raw path, package or vendor
-  `zigrep` and expose that same root module through your own build graph
-
 ## Importing `zigrep` With `build.zig.zon`
 
-If you want to manage `zigrep` as a Zig dependency, add it in
-`build.zig.zon` and then expose its module from `build.zig`.
+The project targets Zig 0.17.0. Add `zigrep` in `build.zig.zon`, then import its
+exported module from `build.zig`. This also wires the shared regex dependency
+and build options; importing `src/root.zig` alone is insufficient.
 
 Example `build.zig.zon` shape:
 
@@ -97,9 +50,11 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{
         .name = "demo",
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
     });
 
     exe.root_module.addImport("zigrep", zigrep_dep.module("zigrep"));
@@ -123,7 +78,7 @@ Practical note:
 
 ## Importing `zigrep` From The Git Repository
 
-With Zig 0.15.2, the simplest way to add the GitHub repository as a dependency
+With Zig 0.17.0, the simplest way to add the GitHub repository as a dependency
 is to let `zig fetch` update `build.zig.zon` for you:
 
 ```bash
@@ -133,7 +88,7 @@ zig fetch --save=zigrep git+https://github.com/alogic0/zigrep.git
 Exact requirement:
 
 - run this inside a real Zig project
-- Zig 0.15.2 expects:
+- Zig expects:
   - a `build.zig`
   - a valid `build.zig.zon`
   - a top-level `.paths` field in `build.zig.zon`
@@ -153,7 +108,7 @@ Minimal manifest shape before running `zig fetch --save`:
 
 That command:
 
-- downloads the package into Zig's global cache
+- downloads the package into Zig's package cache
 - computes the package hash
 - adds the dependency entry to `build.zig.zon`
 
@@ -184,9 +139,11 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{
         .name = "demo",
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
     });
 
     exe.root_module.addImport("zigrep", zigrep_dep.module("zigrep"));
@@ -198,8 +155,8 @@ Practical note:
 
 - `zig fetch --save` is better than hand-writing the hash because Zig computes
   the correct dependency entry for you
-- in a verified Zig 0.15.2 test, Zig rewrote the Git URL to an exact
-  commit-pinned URL and added the computed package hash automatically
+- the original Zig 0.15.2 installation check recorded an exact commit-pinned
+  URL and a computed package hash
 - if you want the dependency URL stored verbatim, Zig also supports
   `zig fetch --save-exact=zigrep ...`
 - if you specifically need a branch, tag, or commit, fetch the exact Git URL
@@ -361,6 +318,31 @@ Use `zigrep.regex` if you want:
 - compile a pattern yourself
 - run it on your own in-memory text
 - control matching directly without file traversal and reporting
+
+## I/O Context in Zig 0.17
+
+File and process operations take an explicit `std.Io` as their first argument.
+Obtain it from `std.process.Init.io` in an executable, or `std.testing.io` in
+tests. In-memory regex compilation and matching keep their existing signatures.
+
+```zig
+pub fn main(init: std.process.Init) !void {
+    const buffer = try zigrep.search.io.readFile(init.io, init.gpa, "input.txt", .{
+        .strategy = .mmap,
+    });
+    defer buffer.deinit(init.io, init.gpa);
+
+    var re = try zigrep.regex.compileRe(init.gpa, "needle", .{});
+    defer re.deinit();
+    std.debug.print("matched={}\n", .{try re.isMatch(buffer.bytes())});
+}
+```
+
+The same context is required by `search.walk.collectFiles`,
+`search_runner.runSearch`, `cli.executeParsedCommand` and preprocessing.
+`config.resolveArgs` additionally takes `init.minimal.environ`, before the
+allocator, to resolve `ZIGREP_CONFIG_PATH`. A mapped `ReadBuffer` retains its
+file handle until `deinit`; an `OwnedBuffer` only needs its allocator to free it.
 
 ## Current Boundary
 

@@ -7,14 +7,13 @@ test "runCli supports Unicode literal escapes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "жар\n" ++
+        .data = "жар\n" ++
             "日本\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const cyrillic_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\u{0436}ар", root_path });
@@ -34,18 +33,17 @@ test "runCli supports Unicode property escapes on UTF-8 and raw-byte inputs" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "ж7\n" ++
+        .data = "ж7\n" ++
             "7ж\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "raw.bin",
         .data = "\xffж7\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const utf8_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Letter}+\\p{Number}+", root_path });
@@ -65,12 +63,12 @@ test "runCli supports the Alphabetic Unicode property" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "\xCD\x85\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Alphabetic}+", root_path });
@@ -86,14 +84,13 @@ test "runCli supports Cased and Case_Ignorable Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "Σ\n" ++
+        .data = "Σ\n" ++
             "\xCD\x85\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const cased_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Cased}+", root_path });
@@ -113,18 +110,17 @@ test "runCli supports Any and ASCII Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "ж\n" ++
+        .data = "ж\n" ++
             "Az09\n",
     });
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "raw.bin",
         .data = "\xffA\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const any_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Any}+", root_path });
@@ -149,17 +145,16 @@ test "runCli supports initial Script Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "Ω\n" ++
             "\xCD\xB5\n" ++
             "Ж\n" ++
             "א\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const greek_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Greek}+", root_path });
@@ -200,15 +195,14 @@ test "runCli supports identifier-style derived Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "A\n" ++
+        .data = "A\n" ++
             "0\n" ++
             "\xC2\xAD\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const id_start_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{ID_Start}+", root_path });
@@ -243,14 +237,13 @@ test "runCli supports Lowercase and Uppercase Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "ß\n" ++
+        .data = "ß\n" ++
             "Σ\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const lower_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Lowercase}+", root_path });
@@ -270,16 +263,15 @@ test "runCli supports Mark, Punctuation, Separator, and Symbol Unicode propertie
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "\xCD\x85\n" ++
+        .data = "\xCD\x85\n" ++
             "!\n" ++
             " \n" ++
             "+\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const mark_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Mark}+", root_path });
@@ -314,17 +306,16 @@ test "runCli supports Unicode general-category subgroup properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "ǅ\n" ++
+        .data = "ǅ\n" ++
             "Ⅰ\n" ++
             "_\n" ++
             "\xEE\x80\x80\n" ++
             "\xCD\xB8\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const titlecase_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Lt}+", root_path });
@@ -359,15 +350,14 @@ test "runCli supports Unicode property items inside character classes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "ж7\n" ++
+        .data = "ж7\n" ++
             "ΩΣ\n" ++
             " \n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[\\p{Letter}\\P{Whitespace}]+", root_path });
@@ -388,12 +378,12 @@ test "runCli rejects unsupported Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "needle\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     try testing.expectError(error.UnsupportedProperty, cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{NotARealProperty}", root_path }));
@@ -405,14 +395,13 @@ test "runCli supports Emoji Unicode properties" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "😀\n" ++
+        .data = "😀\n" ++
             "A\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\p{Emoji}+", root_path });
@@ -428,16 +417,15 @@ test "runCli uses Unicode digit and whitespace shorthand semantics" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
-        .data =
-            "a١b\n" ++
+        .data = "a١b\n" ++
             "a²b\n" ++
             "foo\xC2\xA0bar\n" ++
             "foo\nbar\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const digit_run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a\\db", root_path });
@@ -459,12 +447,12 @@ test "runCli rejects invalid Unicode escapes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "sample.txt",
         .data = "needle\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     try testing.expectError(error.InvalidUnicodeEscape, cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "\\u{}", root_path }));
@@ -477,12 +465,12 @@ test "runCli default mode matches literal-only UTF-8 classes through the byte pa
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-class.bin",
         .data = "xx\xffжyy\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[ж]", root_path });
@@ -499,12 +487,12 @@ test "runCli default mode matches small UTF-8 range classes through the byte pat
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-range.bin",
         .data = "xx\xffжyy\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[а-я]", root_path });
@@ -521,12 +509,12 @@ test "runCli default mode matches negated literal-only UTF-8 classes through the
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-negated.bin",
         .data = "\xffaяb\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a[^ж]b", root_path });
@@ -543,12 +531,12 @@ test "runCli default mode matches negated small UTF-8 ranges through the byte pa
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-negated-range.bin",
         .data = "\xffaѣb\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a[^а-я]b", root_path });
@@ -565,12 +553,12 @@ test "runCli default mode matches larger UTF-8 ranges through the byte path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-large-range.bin",
         .data = "xx\xffжyy\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[Ā-ӿ]", root_path });
@@ -587,12 +575,12 @@ test "runCli default mode matches negated larger UTF-8 ranges through the byte p
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-large-negated.bin",
         .data = "\xffa字b\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "a[^Ā-ӿ]b", root_path });
@@ -609,12 +597,12 @@ test "runCli default mode matches quantified larger UTF-8 ranges through the byt
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "utf8-large-quant.bin",
         .data = "x\xffжѣz\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "[Ā-ӿ]+", root_path });
@@ -631,12 +619,12 @@ test "runCli default mode matches bare start anchors through the byte path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "anchor-start.bin",
         .data = "\xffabc\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "^", root_path });
@@ -653,12 +641,12 @@ test "runCli default mode matches bare end anchors through the byte path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "anchor-end.bin",
         .data = "abc\xff",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "$", root_path });
@@ -675,12 +663,12 @@ test "runCli default mode matches grouped alternation with anchored branches thr
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "anchored-alt.bin",
         .data = "\xffcde\n",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(^ab|cd)e", root_path });
@@ -697,12 +685,12 @@ test "runCli default mode matches anchored grouped repetition through the byte p
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(std.testing.io, .{
         .sub_path = "anchored-group.bin",
         .data = "abc",
     });
 
-    const root_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
     const run = try cli_test_support.runCliCaptured(testing.allocator, &.{ "zigrep", "(^ab)+c", root_path });

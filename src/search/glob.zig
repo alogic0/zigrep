@@ -114,7 +114,7 @@ test "allowsPathStrings preserves existing case-sensitive behavior" {
 
     try testing.expect(allowsPathStrings(&.{"*.zig"}, "src/main.zig"));
     try testing.expect(!allowsPathStrings(&.{"*.zig"}, "src/Main.ZIG"));
-    try testing.expect(!allowsPathStrings(&.{"*.zig", "!main.zig"}, "src/main.zig"));
+    try testing.expect(!allowsPathStrings(&.{ "*.zig", "!main.zig" }, "src/main.zig"));
 }
 
 test "allowsPath uses positive globs as an allow-list" {

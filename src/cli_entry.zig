@@ -9,7 +9,6 @@ const sort_capability = zigrep.internal.sort_capability;
 // results into the dispatch layer.
 
 pub const app_version = zigrep.app_version;
-const stdin_max_bytes = std.math.maxInt(usize);
 
 pub fn writeFatalError(writer: *std.Io.Writer, argv0: []const u8, err: anyerror) !void {
     if (err == error.CreationTimeUnavailable) {
@@ -24,26 +23,31 @@ pub fn writeFatalError(writer: *std.Io.Writer, argv0: []const u8, err: anyerror)
 }
 
 pub fn runCli(
+    io: std.Io,
+    environ: std.process.Environ,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     argv: []const []const u8,
 ) !u8 {
-    const stdin_file = std.fs.File.stdin();
-    const stdin_bytes = if (stdin_file.isTty()) null else try stdin_file.readToEndAlloc(allocator, stdin_max_bytes);
+    const stdin_file = std.Io.File.stdin();
+    var stdin_reader = stdin_file.readerStreaming(io, &.{});
+    const stdin_bytes = if (try stdin_file.isTty(io)) null else try stdin_reader.interface.allocRemaining(allocator, .unlimited);
     defer if (stdin_bytes) |bytes| allocator.free(bytes);
 
-    return runCliWithInput(allocator, stdout, stderr, argv, stdin_bytes);
+    return runCliWithInput(io, environ, allocator, stdout, stderr, argv, stdin_bytes);
 }
 
 pub fn runCliWithInput(
+    io: std.Io,
+    environ: std.process.Environ,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     argv: []const []const u8,
     stdin_bytes: ?[]const u8,
 ) !u8 {
-    const resolved = try config.resolveArgs(allocator, argv);
+    const resolved = try config.resolveArgs(io, environ, allocator, argv);
     defer resolved.deinit(allocator);
 
     const parsed = try cli.parseArgs(allocator, resolved.argv);
@@ -58,6 +62,6 @@ pub fn runCliWithInput(
             try stdout.print("zigrep {s}\n", .{app_version});
             return 0;
         },
-        .type_list, .run => return cli.executeParsedCommand(allocator, stdout, stderr, parsed, stdin_bytes),
+        .type_list, .run => return cli.executeParsedCommand(io, allocator, stdout, stderr, parsed, stdin_bytes),
     }
 }

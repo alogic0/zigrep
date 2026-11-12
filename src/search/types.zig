@@ -106,19 +106,19 @@ const BuiltinDef = struct {
 
 const builtin_defs = [_]BuiltinDef{
     .{ .name = "zig", .globs = &.{"*.zig"} },
-    .{ .name = "c", .globs = &.{"*.c", "*.h"} },
-    .{ .name = "cpp", .globs = &.{"*.cc", "*.cpp", "*.cxx", "*.hpp", "*.hh", "*.hxx"} },
+    .{ .name = "c", .globs = &.{ "*.c", "*.h" } },
+    .{ .name = "cpp", .globs = &.{ "*.cc", "*.cpp", "*.cxx", "*.hpp", "*.hh", "*.hxx" } },
     .{ .name = "rust", .globs = &.{"*.rs"} },
     .{ .name = "python", .globs = &.{"*.py"} },
-    .{ .name = "shell", .globs = &.{"*.sh", "*.bash", "*.zsh"} },
+    .{ .name = "shell", .globs = &.{ "*.sh", "*.bash", "*.zsh" } },
     .{ .name = "markdown", .globs = &.{"*.md"} },
     .{ .name = "json", .globs = &.{"*.json"} },
-    .{ .name = "yaml", .globs = &.{"*.yaml", "*.yml"} },
+    .{ .name = "yaml", .globs = &.{ "*.yaml", "*.yml" } },
     .{ .name = "toml", .globs = &.{"*.toml"} },
-    .{ .name = "html", .globs = &.{"*.html", "*.htm"} },
+    .{ .name = "html", .globs = &.{ "*.html", "*.htm" } },
     .{ .name = "css", .globs = &.{"*.css"} },
-    .{ .name = "javascript", .globs = &.{"*.js", "*.mjs", "*.cjs"} },
-    .{ .name = "typescript", .globs = &.{"*.ts", "*.tsx"} },
+    .{ .name = "javascript", .globs = &.{ "*.js", "*.mjs", "*.cjs" } },
+    .{ .name = "typescript", .globs = &.{ "*.ts", "*.tsx" } },
     .{ .name = "text", .globs = &.{"*.txt"} },
 };
 

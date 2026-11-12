@@ -76,13 +76,14 @@ pub fn deinitParseResult(parsed: ParseResult, allocator: std.mem.Allocator) void
 }
 
 pub fn executeParsedCommand(
+    io: std.Io,
     allocator: std.mem.Allocator,
     stdout: *std.Io.Writer,
     stderr: *std.Io.Writer,
     parsed: ParseResult,
     stdin_bytes: ?[]const u8,
 ) !u8 {
-    return cli_dispatch.executeParsedCommand(allocator, stdout, stderr, parsed, stdin_bytes);
+    return cli_dispatch.executeParsedCommand(io, allocator, stdout, stderr, parsed, stdin_bytes);
 }
 
 pub fn isUsageError(err: anyerror) bool {

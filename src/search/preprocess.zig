@@ -17,10 +17,11 @@ pub fn shouldApply(command: ?[]const u8, globs: []const []const u8, path: []cons
 }
 
 pub fn runAlloc(
+    io: std.Io,
     allocator: std.mem.Allocator,
     command: []const u8,
     path: []const u8,
-) (std.process.Child.RunError || Error)![]u8 {
+) (std.process.RunError || Error)![]u8 {
     var argv = std.ArrayList([]const u8).empty;
     defer argv.deinit(allocator);
 
@@ -31,19 +32,19 @@ pub fn runAlloc(
     if (argv.items.len == 0) return error.PreprocessorLaunchFailed;
     try argv.append(allocator, path);
 
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+    const result = std.process.run(allocator, io, .{
         .argv = argv.items,
-        .max_output_bytes = max_output_bytes,
+        .stdout_limit = .limited(max_output_bytes),
+        .stderr_limit = .limited(max_output_bytes),
     }) catch |err| switch (err) {
         error.FileNotFound, error.AccessDenied => return error.PreprocessorLaunchFailed,
-        error.StdoutStreamTooLong, error.StderrStreamTooLong => return error.PreprocessorTooMuchOutput,
+        error.StreamTooLong => return error.PreprocessorTooMuchOutput,
         else => return err,
     };
     defer allocator.free(result.stderr);
 
     switch (result.term) {
-        .Exited => |code| {
+        .exited => |code| {
             if (code != 0) {
                 allocator.free(result.stdout);
                 return error.PreprocessorFailed;

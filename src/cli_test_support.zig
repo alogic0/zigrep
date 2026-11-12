@@ -52,7 +52,7 @@ pub fn runCliCaptured(
             stderr: *std.Io.Writer,
             run_argv: []const []const u8,
         ) anyerror!u8 {
-            return cli_entry.runCliWithInput(run_allocator, stdout, stderr, run_argv, null);
+            return cli_entry.runCliWithInput(std.testing.io, std.testing.environ, run_allocator, stdout, stderr, run_argv, null);
         }
     };
 
@@ -70,6 +70,8 @@ pub fn runCliCapturedWithStdin(
     defer stderr_capture.deinit();
 
     const exit_code = try cli_entry.runCliWithInput(
+        std.testing.io,
+        std.testing.environ,
         allocator,
         &stdout_capture.writer,
         &stderr_capture.writer,

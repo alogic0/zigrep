@@ -37,6 +37,7 @@ pub const EntryOutput = struct {
 };
 
 pub fn searchEntryToOwnedOutput(
+    io: std.Io,
     file_allocator: std.mem.Allocator,
     output_allocator: std.mem.Allocator,
     stderr: *std.Io.Writer,
@@ -55,7 +56,7 @@ pub fn searchEntryToOwnedOutput(
         switch (matcher.binary_mode) {
             .text => break :blk false,
             .skip, .suppress => {
-                const decision = zigrep.search.io.detectBinaryFile(entry.path, .{}) catch |err| {
+                const decision = zigrep.search.io.detectBinaryFile(io, entry.path, .{}) catch |err| {
                     if (try search_execution.warnAndSkipFileError(stderr, entry.path, err)) {
                         return .{ .warning_emitted = true };
                     }
@@ -72,7 +73,7 @@ pub fn searchEntryToOwnedOutput(
         }
     };
 
-    const buffer = zigrep.search.io.readFile(file_allocator, entry.path, .{
+    const buffer = zigrep.search.io.readFile(io, file_allocator, entry.path, .{
         .strategy = traversal.read_strategy,
     }) catch |err| {
         if (try search_execution.warnAndSkipFileError(stderr, entry.path, err)) {
@@ -80,9 +81,9 @@ pub fn searchEntryToOwnedOutput(
         }
         return err;
     };
-    defer buffer.deinit(file_allocator);
+    defer buffer.deinit(io, file_allocator);
 
-    const search_bytes = search_execution.prepareSearchBytes(file_allocator, entry.path, buffer.bytes(), traversal) catch |err| {
+    const search_bytes = search_execution.prepareSearchBytes(io, file_allocator, entry.path, buffer.bytes(), traversal) catch |err| {
         if (try search_execution.warnAndSkipFileError(stderr, entry.path, err)) {
             return .{ .warning_emitted = true };
         }
@@ -99,7 +100,7 @@ pub fn searchEntryToOwnedOutput(
 
     var capture: std.Io.Writer.Allocating = .init(output_allocator);
     defer capture.deinit();
-    var timer = try std.time.Timer.start();
+    const timer = std.Io.Timestamp.now(io, .awake);
 
     if (reporting.output_format == .json) {
         try search_output.writeJsonBeginEvent(&capture.writer, entry.path);
@@ -125,7 +126,7 @@ pub fn searchEntryToOwnedOutput(
     const report = matched;
 
     const pre_end_written = capture.written();
-    const elapsed_ns = timer.read();
+    const elapsed_ns = @as(u64, @intCast(timer.untilNow(io, .awake).nanoseconds));
     if (reporting.output_format == .json) {
         try search_output.writeJsonEndEvent(&capture.writer, entry.path, .{
             .bytes_searched = search_bytes.len,

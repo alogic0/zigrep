@@ -50,9 +50,11 @@ const CorpusRunResult = struct {
     bytes: usize,
 };
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
     const allocator = std.heap.page_allocator;
-    const mode = parseBenchMode();
+    const mode = parseBenchMode(args);
     const synthetic_cases = try buildSyntheticCases(allocator);
     defer {
         for (synthetic_cases) |bench_case| allocator.free(bench_case.haystack);
@@ -60,7 +62,7 @@ pub fn main() !void {
     }
 
     const corpus_cases = buildCorpusCases();
-    const output_root = try buildOutputBenchCorpus(allocator);
+    const output_root = try buildOutputBenchCorpus(io, allocator);
     defer allocator.free(output_root);
     const output_cases = try buildOutputCases(allocator, output_root);
     defer {
@@ -69,10 +71,10 @@ pub fn main() !void {
     }
 
     var stdout_buffer: [4096]u8 = undefined;
-    var stdout_writer = std.fs.File.stdout().writer(&stdout_buffer);
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buffer);
     const stdout = &stdout_writer.interface;
     var stderr_buffer: [1024]u8 = undefined;
-    var stderr_writer = std.fs.File.stderr().writer(&stderr_buffer);
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &stderr_buffer);
     const stderr = &stderr_writer.interface;
 
     const synthetic_slice = syntheticCasesForMode(synthetic_cases, mode);
@@ -85,7 +87,7 @@ pub fn main() !void {
     for (synthetic_slice) |bench_case| {
         case_index += 1;
         try writeProgress(stderr, case_index, total_cases, "synthetic", bench_case.name);
-        const result = try runSyntheticCase(allocator, bench_case);
+        const result = try runSyntheticCase(io, allocator, bench_case);
         try stdout.print("synthetic,{s},{d},{d},{d},{},{d},{d}\n", .{
             bench_case.name,
             bench_case.iterations,
@@ -100,7 +102,7 @@ pub fn main() !void {
     for (corpus_slice) |bench_case| {
         case_index += 1;
         try writeProgress(stderr, case_index, total_cases, "corpus", bench_case.name);
-        const result = try runCorpusCase(allocator, bench_case);
+        const result = try runCorpusCase(io, allocator, bench_case);
         try stdout.print("corpus,{s},{d},{d},{d},{},{d},{d}\n", .{
             bench_case.name,
             bench_case.iterations,
@@ -115,7 +117,7 @@ pub fn main() !void {
     for (output_slice) |bench_case| {
         case_index += 1;
         try writeProgress(stderr, case_index, total_cases, "output", bench_case.name);
-        const result = try runOutputCase(allocator, bench_case);
+        const result = try runOutputCase(io, allocator, bench_case);
         try stdout.print("output,{s},{d},{d},{d},{},{d},{d}\n", .{
             bench_case.name,
             bench_case.iterations,
@@ -141,10 +143,8 @@ fn writeProgress(
     try stderr.flush();
 }
 
-fn parseBenchMode() BenchMode {
-    var args = std.process.args();
-    _ = args.next();
-    while (args.next()) |arg| {
+fn parseBenchMode(args: []const []const u8) BenchMode {
+    for (args[1..]) |arg| {
         if (std.mem.eql(u8, arg, "--smoke")) return .smoke;
     }
     return .full;
@@ -171,7 +171,7 @@ fn outputCasesForMode(cases: []const OutputBenchCase, mode: BenchMode) []const O
     };
 }
 
-fn runSyntheticCase(allocator: std.mem.Allocator, bench_case: SyntheticBenchCase) !Result {
+fn runSyntheticCase(io: std.Io, allocator: std.mem.Allocator, bench_case: SyntheticBenchCase) !Result {
     const hir = try zigrep.compile(allocator, bench_case.pattern);
     defer hir.deinit(allocator);
 
@@ -180,7 +180,7 @@ fn runSyntheticCase(allocator: std.mem.Allocator, bench_case: SyntheticBenchCase
 
     var engine = zigrep.regex.Vm.MatchEngine.init(allocator);
 
-    const start = std.time.nanoTimestamp();
+    const start = std.Io.Timestamp.now(io, .awake).nanoseconds;
     var matched = false;
     var i: usize = 0;
     while (i < bench_case.iterations) : (i += 1) {
@@ -196,7 +196,7 @@ fn runSyntheticCase(allocator: std.mem.Allocator, bench_case: SyntheticBenchCase
             matched = try engine.isMatch(program, bench_case.haystack);
         }
     }
-    const end = std.time.nanoTimestamp();
+    const end = std.Io.Timestamp.now(io, .awake).nanoseconds;
 
     const total_ns: u64 = @intCast(end - start);
     return .{
@@ -208,14 +208,14 @@ fn runSyntheticCase(allocator: std.mem.Allocator, bench_case: SyntheticBenchCase
     };
 }
 
-fn runCorpusCase(allocator: std.mem.Allocator, bench_case: CorpusBenchCase) !Result {
+fn runCorpusCase(io: std.Io, allocator: std.mem.Allocator, bench_case: CorpusBenchCase) !Result {
     const hir = try zigrep.compile(allocator, bench_case.pattern);
     defer hir.deinit(allocator);
 
     const program = try zigrep.regex.Nfa.compile(allocator, hir, .{ .simd_prefilter = build_options.simd_prefilter });
     defer program.deinit(allocator);
 
-    const entries = try zigrep.search.walk.collectFiles(allocator, bench_case.root, .{
+    const entries = try zigrep.search.walk.collectFiles(io, allocator, bench_case.root, .{
         .include_hidden = false,
     });
     defer {
@@ -227,7 +227,7 @@ fn runCorpusCase(allocator: std.mem.Allocator, bench_case: CorpusBenchCase) !Res
         .requested_jobs = bench_case.parallel_jobs,
     });
 
-    const start = std.time.nanoTimestamp();
+    const start = std.Io.Timestamp.now(io, .awake).nanoseconds;
     var last_run: CorpusRunResult = .{
         .matched = false,
         .files = 0,
@@ -236,11 +236,11 @@ fn runCorpusCase(allocator: std.mem.Allocator, bench_case: CorpusBenchCase) !Res
     var i: usize = 0;
     while (i < bench_case.iterations) : (i += 1) {
         last_run = if (schedule.parallel)
-            try runCorpusParallel(entries, program, bench_case.captures)
+            try runCorpusParallel(io, entries, program, bench_case.captures)
         else
-            try runCorpusSequential(allocator, entries, program, bench_case.captures);
+            try runCorpusSequential(io, allocator, entries, program, bench_case.captures);
     }
-    const end = std.time.nanoTimestamp();
+    const end = std.Io.Timestamp.now(io, .awake).nanoseconds;
 
     const total_ns: u64 = @intCast(end - start);
     return .{
@@ -252,8 +252,8 @@ fn runCorpusCase(allocator: std.mem.Allocator, bench_case: CorpusBenchCase) !Res
     };
 }
 
-fn runOutputCase(allocator: std.mem.Allocator, bench_case: OutputBenchCase) !Result {
-    const entries = try zigrep.search.walk.collectFiles(allocator, bench_case.root, .{
+fn runOutputCase(io: std.Io, allocator: std.mem.Allocator, bench_case: OutputBenchCase) !Result {
+    const entries = try zigrep.search.walk.collectFiles(io, allocator, bench_case.root, .{
         .include_hidden = false,
     });
     defer {
@@ -263,27 +263,29 @@ fn runOutputCase(allocator: std.mem.Allocator, bench_case: OutputBenchCase) !Res
 
     var bytes: usize = 0;
     for (entries) |entry| {
-        const buffer = try zigrep.search.io.readFile(allocator, entry.path, .{ .strategy = .mmap });
-        defer buffer.deinit(allocator);
+        const buffer = try zigrep.search.io.readFile(io, allocator, entry.path, .{ .strategy = .mmap });
+        defer buffer.deinit(io, allocator);
         bytes += buffer.bytes().len;
     }
 
-    const sink = try openOutputSink();
-    defer sink.deinit();
+    const sink = try openOutputSink(
+        io,
+    );
+    defer sink.deinit(io);
 
-    const start = std.time.nanoTimestamp();
+    const start = std.Io.Timestamp.now(io, .awake).nanoseconds;
     var matched = false;
     var i: usize = 0;
     while (i < bench_case.iterations) : (i += 1) {
         var stdout_buffer: [4096]u8 = undefined;
-        var stdout_writer = sink.file.writer(&stdout_buffer);
+        var stdout_writer = sink.file.writer(io, &stdout_buffer);
         const stdout = &stdout_writer.interface;
 
         var stderr_buffer: [1024]u8 = undefined;
-        var stderr_writer = sink.file.writer(&stderr_buffer);
+        var stderr_writer = sink.file.writer(io, &stderr_buffer);
         const stderr = &stderr_writer.interface;
 
-        const exit_code = try zigrep.search_runner.runSearch(allocator, stdout, stderr, .{
+        const exit_code = try zigrep.search_runner.runSearch(io, allocator, stdout, stderr, .{
             .pattern = bench_case.pattern,
             .paths = &.{bench_case.root},
             .parallel_jobs = bench_case.parallel_jobs,
@@ -294,10 +296,10 @@ fn runOutputCase(allocator: std.mem.Allocator, bench_case: OutputBenchCase) !Res
         });
         try stdout.flush();
         try stderr.flush();
-        try sink.reset();
+        try sink.reset(io);
         matched = exit_code == 0;
     }
-    const end = std.time.nanoTimestamp();
+    const end = std.Io.Timestamp.now(io, .awake).nanoseconds;
 
     const total_ns: u64 = @intCast(end - start);
     return .{
@@ -310,6 +312,7 @@ fn runOutputCase(allocator: std.mem.Allocator, bench_case: OutputBenchCase) !Res
 }
 
 fn runCorpusSequential(
+    io: std.Io,
     allocator: std.mem.Allocator,
     entries: []const zigrep.search.walk.Entry,
     program: zigrep.regex.Nfa.Program,
@@ -320,10 +323,10 @@ fn runCorpusSequential(
     var total_bytes: usize = 0;
 
     for (entries) |entry| {
-        const buffer = try zigrep.search.io.readFile(allocator, entry.path, .{
+        const buffer = try zigrep.search.io.readFile(io, allocator, entry.path, .{
             .strategy = .mmap,
         });
-        defer buffer.deinit(allocator);
+        defer buffer.deinit(io, allocator);
 
         total_bytes += buffer.bytes().len;
         matched = (try matchHaystack(allocator, &engine, program, buffer.bytes(), captures)) or matched;
@@ -337,6 +340,7 @@ fn runCorpusSequential(
 }
 
 fn runCorpusParallel(
+    io: std.Io,
     entries: []const zigrep.search.walk.Entry,
     program: zigrep.regex.Nfa.Program,
     captures: bool,
@@ -344,10 +348,11 @@ fn runCorpusParallel(
     const worker_allocator = std.heap.smp_allocator;
     const schedule = zigrep.search.schedule.plan(entries.len, .{});
     if (!schedule.parallel) {
-        return runCorpusSequential(worker_allocator, entries, program, captures);
+        return runCorpusSequential(io, worker_allocator, entries, program, captures);
     }
 
     const Context = struct {
+        io: std.Io,
         entries: []const zigrep.search.walk.Entry,
         program: zigrep.regex.Nfa.Program,
         captures: bool,
@@ -356,19 +361,21 @@ fn runCorpusParallel(
         any_matched: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
         total_bytes: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
         first_error: ?anyerror = null,
-        error_mutex: std.Thread.Mutex = .{},
+        failed: std.atomic.Value(bool) = .init(false),
+        error_mutex: std.Io.Mutex = .init,
 
         fn setError(self: *@This(), err: anyerror) void {
-            self.error_mutex.lock();
-            defer self.error_mutex.unlock();
+            self.error_mutex.lockUncancelable(self.io);
+            defer self.error_mutex.unlock(self.io);
             if (self.first_error == null) self.first_error = err;
+            self.failed.store(true, .release);
         }
 
         fn runWorker(self: *@This()) void {
             var engine = zigrep.regex.Vm.MatchEngine.init(std.heap.smp_allocator);
 
             while (true) {
-                if (self.first_error != null) return;
+                if (self.failed.load(.acquire)) return;
 
                 const start = self.next_index.fetchAdd(self.schedule.chunk_size, .monotonic);
                 if (start >= self.entries.len) return;
@@ -389,10 +396,10 @@ fn runCorpusParallel(
             engine: *zigrep.regex.Vm.MatchEngine,
             entry: zigrep.search.walk.Entry,
         ) !void {
-            const buffer = try zigrep.search.io.readFile(std.heap.smp_allocator, entry.path, .{
+            const buffer = try zigrep.search.io.readFile(self.io, std.heap.smp_allocator, entry.path, .{
                 .strategy = .mmap,
             });
-            defer buffer.deinit(std.heap.smp_allocator);
+            defer buffer.deinit(self.io, std.heap.smp_allocator);
 
             _ = self.total_bytes.fetchAdd(buffer.bytes().len, .monotonic);
             if (try matchHaystack(std.heap.smp_allocator, engine, self.program, buffer.bytes(), self.captures)) {
@@ -401,25 +408,22 @@ fn runCorpusParallel(
         }
     };
 
-    var pool: std.Thread.Pool = undefined;
-    try pool.init(.{
-        .allocator = worker_allocator,
-        .n_jobs = schedule.worker_count,
-    });
-    defer pool.deinit();
-
-    var wait_group: std.Thread.WaitGroup = .{};
     var context = Context{
+        .io = io,
         .entries = entries,
         .program = program,
         .captures = captures,
         .schedule = schedule,
     };
 
+    var workers: std.Io.Group = .init;
+    defer workers.cancel(io);
     for (0..schedule.worker_count) |_| {
-        pool.spawnWg(&wait_group, Context.runWorker, .{&context});
+        workers.concurrent(io, Context.runWorker, .{&context}) catch |err| switch (err) {
+            error.ConcurrencyUnavailable => context.runWorker(),
+        };
     }
-    wait_group.wait();
+    try workers.await(io);
 
     if (context.first_error) |err| return err;
 
@@ -612,10 +616,10 @@ fn buildOutputCases(allocator: std.mem.Allocator, root: []const u8) ![]OutputBen
     return cases;
 }
 
-fn buildOutputBenchCorpus(allocator: std.mem.Allocator) ![]u8 {
-    const cwd = std.fs.cwd();
+fn buildOutputBenchCorpus(io: std.Io, allocator: std.mem.Allocator) ![]u8 {
+    const cwd = std.Io.Dir.cwd();
     const root = ".zig-cache/bench-output-corpus";
-    try cwd.makePath(root);
+    try cwd.createDirPath(io, root);
 
     var line_buffer: std.ArrayList(u8) = .empty;
     defer line_buffer.deinit(allocator);
@@ -625,12 +629,12 @@ fn buildOutputBenchCorpus(allocator: std.mem.Allocator) ![]u8 {
         line_buffer.clearRetainingCapacity();
         var line_index: usize = 0;
         while (line_index < 256) : (line_index += 1) {
-            try line_buffer.writer(allocator).print("needle line {d:0>3} in file {d:0>2}\n", .{ line_index, file_index });
+            try line_buffer.print(allocator, "needle line {d:0>3} in file {d:0>2}\n", .{ line_index, file_index });
         }
 
         var name_buffer: [64]u8 = undefined;
         const sub_path = try std.fmt.bufPrint(&name_buffer, "{s}/match-{d:0>2}.txt", .{ root, file_index });
-        try cwd.writeFile(.{
+        try cwd.writeFile(io, .{
             .sub_path = sub_path,
             .data = line_buffer.items,
         });
@@ -640,11 +644,11 @@ fn buildOutputBenchCorpus(allocator: std.mem.Allocator) ![]u8 {
     defer utf8_lines.deinit(allocator);
     var utf8_index: usize = 0;
     while (utf8_index < 256) : (utf8_index += 1) {
-        try utf8_lines.writer(allocator).print("needle utf8 line {d:0>3}\n", .{utf8_index});
+        try utf8_lines.print(allocator, "needle utf8 line {d:0>3}\n", .{utf8_index});
     }
     var path_buffer: [256]u8 = undefined;
     const utf8_path = try std.fmt.bufPrint(&path_buffer, "{s}/multiline-utf8.txt", .{root});
-    try cwd.writeFile(.{
+    try cwd.writeFile(io, .{
         .sub_path = utf8_path,
         .data = utf8_lines.items,
     });
@@ -654,11 +658,11 @@ fn buildOutputBenchCorpus(allocator: std.mem.Allocator) ![]u8 {
     var invalid_index: usize = 0;
     while (invalid_index < 256) : (invalid_index += 1) {
         try invalid_lines.appendSlice(allocator, "needle invalid line ");
-        try invalid_lines.writer(allocator).print("{d:0>3}", .{invalid_index});
+        try invalid_lines.print(allocator, "{d:0>3}", .{invalid_index});
         try invalid_lines.appendSlice(allocator, " \xff\n");
     }
     const invalid_path = try std.fmt.bufPrint(&path_buffer, "{s}/multiline-invalid.bin", .{root});
-    try cwd.writeFile(.{
+    try cwd.writeFile(io, .{
         .sub_path = invalid_path,
         .data = invalid_lines.items,
     });
@@ -676,7 +680,7 @@ fn buildOutputBenchCorpus(allocator: std.mem.Allocator) ![]u8 {
         }
     }
     const utf16_path = try std.fmt.bufPrint(&path_buffer, "{s}/multiline-utf16le.txt", .{root});
-    try cwd.writeFile(.{
+    try cwd.writeFile(io, .{
         .sub_path = utf16_path,
         .data = utf16_lines.items,
     });
@@ -685,27 +689,28 @@ fn buildOutputBenchCorpus(allocator: std.mem.Allocator) ![]u8 {
 }
 
 const OutputSink = struct {
-    file: std.fs.File,
+    file: std.Io.File,
     truncates: bool,
 
-    fn deinit(self: @This()) void {
-        self.file.close();
+    fn deinit(self: @This(), io: std.Io) void {
+        self.file.close(io);
     }
 
-    fn reset(self: @This()) !void {
+    fn reset(self: @This(), io: std.Io) !void {
         if (!self.truncates) return;
-        try self.file.setEndPos(0);
-        try self.file.seekTo(0);
+        try self.file.setLength(io, 0);
     }
 };
 
-fn openOutputSink() !OutputSink {
-    const null_file = std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only }) catch null;
+fn openOutputSink(
+    io: std.Io,
+) !OutputSink {
+    const null_file = std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only }) catch null;
     if (null_file) |file| {
         return .{ .file = file, .truncates = false };
     }
 
-    const file = try std.fs.cwd().createFile(".zig-cache/bench-output-sink.tmp", .{
+    const file = try std.Io.Dir.cwd().createFile(io, ".zig-cache/bench-output-sink.tmp", .{
         .read = false,
         .truncate = true,
     });
