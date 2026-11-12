@@ -18,6 +18,7 @@ fn shouldUseExplicitSingleFileDefaults(io: std.Io, options: CliOptions) bool {
     const hints = options.parseHints();
     if (isPathOnlyReportMode(reporting.report_mode) or reporting.output_format != .text) return false;
     if (hints.used_default_path or traversal.paths.len != 1) return false;
+    if (std.mem.eql(u8, traversal.paths[0], "-")) return true;
 
     const stat = if (std.fs.path.isAbsolute(traversal.paths[0])) blk: {
         const file = std.Io.Dir.openFileAbsolute(io, traversal.paths[0], .{}) catch return false;
@@ -48,7 +49,9 @@ pub fn effectiveStdinReporting(options: CliOptions) ReportExecutionOptions {
 pub fn effectiveStdinOutput(options: CliOptions) OutputOptions {
     var effective = options.reporting().output;
     const hints = options.parseHints();
-    if (!hints.filename_flag_seen and !isPathOnlyReportMode(options.reporting().report_mode)) {
+    if (!hints.filename_flag_seen and !isPathOnlyReportMode(options.reporting().report_mode) and
+        (hints.used_default_path or options.paths.len == 1))
+    {
         effective.with_filename = false;
     }
     return effective;

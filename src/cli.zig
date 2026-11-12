@@ -94,6 +94,7 @@ pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
     try writer.print(
         \\usage: {s} [FLAGS] PATTERN [PATH...]
         \\search recursively for PATTERN starting at each PATH, or "." when omitted
+        \\use PATH "-" to search stdin once; use "./-" for a file named "-"
         \\  -h, --help            show this help
         \\  -V, --version         show program version
         \\  --config-path PATH    load default flags from PATH

@@ -35,6 +35,17 @@ pub fn runSearch(
     stderr: *std.Io.Writer,
     options: CliOptions,
 ) !u8 {
+    return runSearchWithInput(io, allocator, stdout, stderr, options, "");
+}
+
+pub fn runSearchWithInput(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    stdout: *std.Io.Writer,
+    stderr: *std.Io.Writer,
+    options: CliOptions,
+    stdin_bytes: []const u8,
+) !u8 {
     const total_timer = std.Io.Timestamp.now(io, .awake);
     const traversal = options.traversal();
     const matcher = options.matcher();
@@ -54,19 +65,57 @@ pub fn runSearch(
 
     const effective_options = search_output_policy.effectivePathSearchOptions(io, options);
     const effective_traversal = effective_options.traversal();
-    const effective_reporting = effective_options.reporting();
 
     var result: SearchResult = .{ .matched = false };
     var path_failed = false;
+    var stdin_used = false;
+    var wrote_heading_group = false;
     for (effective_traversal.paths) |path| {
-        if (effective_traversal.buffer_output) {
+        const from_stdin = std.mem.eql(u8, path, "-");
+        if (from_stdin) {
+            if (stdin_used) continue;
+            stdin_used = true;
+        }
+        if (effective_traversal.buffer_output or effective_options.output.heading) {
             var buffered_output: std.Io.Writer.Allocating = .init(allocator);
             defer buffered_output.deinit();
 
-            const path_result = search_path_runner.searchPath(
+            const path_result = if (from_stdin)
+                try searchStdin(io, allocator, &buffered_output.writer, effective_options, stdin_bytes)
+            else
+                search_path_runner.searchPath(
+                    io,
+                    allocator,
+                    &buffered_output.writer,
+                    stderr,
+                    path,
+                    effective_options,
+                    type_matcher,
+                    searchEntriesSequential,
+                    searchEntriesParallel,
+                ) catch |err| {
+                    if (!try search_execution.warnAndSkipFileError(stderr, path, err)) return err;
+                    path_failed = true;
+                    continue;
+                };
+            if (path_result.matched) result.matched = true;
+            result.stats.add(path_result.stats);
+            if (effective_options.quiet and result.matched) return finishSearch(io, stdout, stderr, effective_options, result, total_timer, false);
+            if (effective_options.output.heading and buffered_output.written().len != 0) {
+                if (wrote_heading_group) try stdout.writeByte('\n');
+                wrote_heading_group = true;
+            }
+            try stdout.writeAll(buffered_output.written());
+            continue;
+        }
+
+        const path_result = if (from_stdin)
+            try searchStdin(io, allocator, stdout, effective_options, stdin_bytes)
+        else
+            search_path_runner.searchPath(
                 io,
                 allocator,
-                &buffered_output.writer,
+                stdout,
                 stderr,
                 path,
                 effective_options,
@@ -78,31 +127,15 @@ pub fn runSearch(
                 path_failed = true;
                 continue;
             };
-            if (path_result.matched) result.matched = true;
-            result.stats.add(path_result.stats);
-            try stdout.writeAll(buffered_output.written());
-            continue;
-        }
-
-        const path_result = search_path_runner.searchPath(
-            io,
-            allocator,
-            stdout,
-            stderr,
-            path,
-            effective_options,
-            type_matcher,
-            searchEntriesSequential,
-            searchEntriesParallel,
-        ) catch |err| {
-            if (!try search_execution.warnAndSkipFileError(stderr, path, err)) return err;
-            path_failed = true;
-            continue;
-        };
         if (path_result.matched) result.matched = true;
         result.stats.add(path_result.stats);
+        if (effective_options.quiet and result.matched) return finishSearch(io, stdout, stderr, effective_options, result, total_timer, false);
     }
-    if (effective_options.output_format == .json) {
+    return finishSearch(io, stdout, stderr, effective_options, result, total_timer, path_failed);
+}
+
+fn finishSearch(io: std.Io, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: CliOptions, result: SearchResult, total_timer: std.Io.Timestamp, path_failed: bool) !u8 {
+    if (options.output_format == .json and !options.quiet) {
         try search_output.writeJsonSummaryEvent(stdout, .{
             .bytes_searched = result.stats.searched_bytes,
             .bytes_printed = result.stats.printed_bytes,
@@ -114,7 +147,7 @@ pub fn runSearch(
             .elapsed_total_ns = @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)),
         });
     }
-    if (effective_reporting.show_stats) try writeStats(stderr, result.stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
+    if (options.show_stats) try writeStats(stderr, result.stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
     return if (path_failed) 2 else if (result.matched) 0 else 1;
 }
 
@@ -127,6 +160,11 @@ pub fn runStdinSearch(
     stdin_bytes: []const u8,
 ) !u8 {
     const total_timer = std.Io.Timestamp.now(io, .awake);
+    const result = try searchStdin(io, allocator, stdout, options, stdin_bytes);
+    return finishSearch(io, stdout, stderr, options, result, total_timer, false);
+}
+
+fn searchStdin(io: std.Io, allocator: std.mem.Allocator, stdout: *std.Io.Writer, options: CliOptions, stdin_bytes: []const u8) !SearchResult {
     const traversal = options.traversal();
     const matcher = options.matcher();
     const reporting = search_output_policy.effectiveStdinReporting(options);
@@ -153,21 +191,18 @@ pub fn runStdinSearch(
 
     const effective_binary_output = if (traversal.search_compressed)
         search_execution.decideBinaryBehavior(search_bytes, matcher) orelse {
-            const stats: SearchStats = .{ .skipped_binary_files = 1 };
-            if (reporting.show_stats) try writeStats(stderr, stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
-            return 1;
+            return .{ .matched = false, .stats = .{ .skipped_binary_files = 1 } };
         }
     else
         search_execution.decideBinaryBehavior(stdin_bytes, matcher) orelse {
-            const stats: SearchStats = .{ .skipped_binary_files = 1 };
-            if (reporting.show_stats) try writeStats(stderr, stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
-            return 1;
+            return .{ .matched = false, .stats = .{ .skipped_binary_files = 1 } };
         };
     const raw_text_output = search_execution.shouldRenderRawBinaryText(search_bytes, matcher);
 
     var json_capture: std.Io.Writer.Allocating = .init(allocator);
     defer json_capture.deinit();
-    const output_writer = if (reporting.output_format == .json) &json_capture.writer else stdout;
+    const show_heading = reporting.output.heading and !options.used_default_path and options.paths.len > 1;
+    const output_writer = if (reporting.output_format == .json or show_heading or reporting.quiet) &json_capture.writer else stdout;
     const search_timer = std.Io.Timestamp.now(io, .awake);
 
     if (reporting.output_format == .json) {
@@ -204,17 +239,10 @@ pub fn runStdinSearch(
             .matches = report.matches,
             .elapsed_ns = elapsed_ns,
         });
-        try search_output.writeJsonSummaryEvent(output_writer, .{
-            .bytes_searched = search_bytes.len,
-            .bytes_printed = pre_end_written.len,
-            .searches = 1,
-            .searches_with_match = if (report.matched) 1 else 0,
-            .matched_lines = report.matched_lines,
-            .matches = report.matches,
-            .elapsed_ns = elapsed_ns,
-            .elapsed_total_ns = @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)),
-        });
-        try stdout.writeAll(json_capture.written());
+        if (!reporting.quiet) try stdout.writeAll(json_capture.written());
+    } else if (show_heading and !reporting.quiet and report.matched) {
+        var wrote_heading = false;
+        try search_output.writeHeadingBlock(stdout, stdin_label, json_capture.written(), &wrote_heading);
     }
 
     const stats: SearchStats = .{
@@ -226,8 +254,7 @@ pub fn runStdinSearch(
         .matches = report.matches,
         .elapsed_ns = if (reporting.output_format == .json) @as(u64, @intCast(search_timer.untilNow(io, .awake).nanoseconds)) else 0,
     };
-    if (reporting.show_stats) try writeStats(stderr, stats, @as(u64, @intCast(total_timer.untilNow(io, .awake).nanoseconds)));
-    return if (report.matched) 0 else 1;
+    return .{ .matched = report.matched, .stats = stats };
 }
 
 pub fn searchEntriesSequential(

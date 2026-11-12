@@ -66,7 +66,8 @@ pub fn executeParsedCommand(
             if (stdin_bytes != null and opts.used_default_path and !pattern_files.usesStdin(opts.pattern_files)) {
                 break :blk runner.runStdinSearch(io, allocator, stdout, stderr, effective, stdin_bytes.?);
             }
-            break :blk runner.runSearch(io, allocator, stdout, stderr, effective);
+            const content = if (pattern_files.usesStdin(opts.pattern_files)) "" else stdin_bytes orelse "";
+            break :blk runner.runSearchWithInput(io, allocator, stdout, stderr, effective, content);
         },
         .help, .version => unreachable,
     };

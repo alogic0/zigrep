@@ -90,20 +90,20 @@ builders and for searches that combine piped input with named files.
 
 Required behavior:
 
-- [ ] Accept positional `-` as stdin for search commands, alone or alongside
+- [x] Accept positional `-` as stdin for search commands, alone or alongside
   regular files. A literal file named `-` remains addressable as `./-`.
-- [ ] Apply the normal matching, counting, filename, NUL, JSON, and exit-status
+- [x] Apply the normal matching, counting, filename, NUL, JSON, and exit-status
   policies to stdin. Preserve the documented `stdin` label unless there is a
   separately justified compatibility change; ripgrep calls it `<stdin>`.
-- [ ] Document deterministic handling of mixed inputs and repeated `-` inputs.
+- [x] Document deterministic handling of mixed inputs and repeated `-` inputs.
   Consume the stream consistently without silently searching the same buffered
   content twice or hanging.
-- [ ] Define and test interaction with `-f -`, which already consumes stdin as
+- [x] Define and test interaction with `-f -`, which already consumes stdin as
   pattern data. Keep explicit file-only searches, `--files`, help, and version
   commands independent of unrelated stdin.
-- [ ] Add native subprocess tests using a real pipe and redirected file input,
+- [x] Add native subprocess tests using a real pipe and redirected file input,
   including a mixed stdin/file search and an input with no matches.
-- [ ] Update CLI help and the stdin section of `docs/supported-syntax.md`.
+- [x] Update CLI help and the stdin section of `docs/supported-syntax.md`.
 
 ## Delivery
 
@@ -116,3 +116,42 @@ external runtime dependency.
 Update the version through the repository's version tool when needed, record
 test results here, and commit the completed changes. Do not push. Report the
 resulting commits, version, checks, and any remaining limitations.
+
+## Completed implementation and verification
+
+The empty-match fix was committed first as `7fcbc32`. Match and capture iteration
+now share nonoverlap handling, suppress a virtual trailing line in ordinary
+line mode, and retain scalar-safe advancement. A regression also fixes counting
+the last unterminated line twice when its pattern can match empty text.
+
+Explicit stdin is integrated into the existing path coordinator. Input is
+buffered once, the first `-` is searched in operand order, and later `-`
+operands are skipped. `-f -` consumes that buffer as patterns, leaving EOF for a
+positional `-`. Mixed JSON output ends with one aggregate summary. File-only
+commands, `--files`, help, and version still finish without waiting for stdin.
+The release is **0.3.13**, updated through `zig build version -- set 0.3.13`.
+The pinned regex dependency and tool-provider snapshots are unchanged.
+
+Validation on Linux with Zig 0.17.0:
+
+- `zig build check`: 284 tests passed, including 30 native subprocess tests.
+- ReleaseSafe with `-Dsimd_prefilter=true`: 277 selected tests passed; all four
+  benchmark smoke cases passed.
+- The two standalone reproductions now print only `1:a` and `1:alpha`,
+  respectively, and return 0 from the optimized source build.
+- 168 comparisons covering empty-capable ASCII patterns, line and column
+  prefixes, replacement, blank lines, and empty input match ripgrep exactly.
+  Evidence: `/tmp/zigrep-followup-empty-oracle.json`.
+- The original workflow suite passes 38/39 comparisons exactly. The mixed
+  stdin/file case differs only in label and output order: `stdin` and operand
+  order are intentional. All 39 agree after normalizing those two policies.
+  Evidence: `/tmp/zigrep-workflow-followup.iX9Hvu/report.txt` and `results/`.
+
+Remaining boundaries: text and path output keep `stdin`; JSON retains the
+pre-existing `<stdin>` label, correcting the older documentation. Stdin is
+buffered to EOF and retains the existing path-only `--null` and no-`--pre`
+restrictions. Unicode zero-width advancement stays scalar-based; end-of-input
+zero-width matches on unterminated lines and explicit multiline boundaries
+remain visible. Some of these edge cases differ from ripgrep 15.2.0 and are
+covered by native tests rather than copied from its byte-oriented output.
+The global PATH binary and shell configuration were not changed.

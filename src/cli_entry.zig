@@ -35,11 +35,12 @@ pub fn runCli(
     const parsed = try cli.parseArgs(allocator, resolved.argv);
     defer cli.deinitParseResult(parsed, allocator);
 
-    const read_patterns = parsed == .run and usesStdinPatterns(parsed.run.pattern_files);
+    const read_patterns = parsed == .run and !parsed.run.list_files and usesStdin(parsed.run.pattern_files);
+    const explicit_stdin = parsed == .run and !parsed.run.list_files and usesStdin(parsed.run.paths);
     const read_content = parsed == .run and !parsed.run.list_files and parsed.run.used_default_path;
     const stdin_file = std.Io.File.stdin();
     var stdin_reader = stdin_file.readerStreaming(io, &.{});
-    const stdin_bytes = if (read_patterns or (read_content and !try stdin_file.isTty(io)))
+    const stdin_bytes = if (read_patterns or explicit_stdin or (read_content and !try stdin_file.isTty(io)))
         try stdin_reader.interface.allocRemaining(allocator, .unlimited)
     else
         null;
@@ -66,7 +67,7 @@ pub fn runCliWithInput(
     return execute(io, allocator, stdout, stderr, resolved.argv[0], parsed, stdin_bytes);
 }
 
-fn usesStdinPatterns(paths: []const []const u8) bool {
+fn usesStdin(paths: []const []const u8) bool {
     for (paths) |path| if (std.mem.eql(u8, path, "-")) return true;
     return false;
 }

@@ -554,12 +554,24 @@ Replace note:
 Stdin note:
 
 - when no explicit path is given and stdin is piped, `zigrep` searches stdin instead of defaulting to `.`
-- normal line output, `--count`, and `--only-matching` omit the filename prefix by default on stdin
+- positional `-` explicitly searches stdin, alone or mixed with file paths;
+  `./-` addresses a literal file named `-`
+- stdin is buffered once before searching; mixed inputs produce output in
+  operand order, and only the first `-` operand is searched
+- normal line output, `--count`, and `--only-matching` omit the filename prefix
+  by default for stdin alone; mixed or repeated explicit operands enable the
+  usual filename prefixes unless `--no-filename` is supplied
 - path-oriented stdin output uses the label `stdin`
-- `--files-with-matches`, `--files-without-match`, `--json`, and `--null` use that `stdin` label when they need a path value
+- `--files-with-matches`, `--files-without-match`, and `--null` use `stdin`;
+  JSON preserves its existing `<stdin>` path label and mixed inputs emit one
+  combined summary after all per-input events
 - `--files` traverses paths regardless of redirected stdin and does not read that stream
 - `-f -` consumes stdin as patterns; without explicit search paths it then searches `.`
-- explicit path searches, file listing, and help/version output do not wait for unrelated stdin
+- when combined with positional `-`, `-f -` leaves an empty search input;
+  pattern bytes are never searched again as content
+- explicit file-only searches, file listing, and help/version output do not wait for unrelated stdin
+- stdin uses the same existing report-mode restrictions as implicit piped input,
+  including path-only `--null` output and no `--pre` processing
 
 Output is line-oriented. When enabled, prefixes are emitted in this order:
 
