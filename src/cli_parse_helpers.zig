@@ -15,6 +15,58 @@ pub const ScalarFlagResult = enum {
     version,
 };
 
+pub fn takesValue(arg: []const u8) bool {
+    const names = [_][]const u8{
+        "-e",      "--regexp",         "-f",         "--file",     "-r",        "--replace",   "--ignore-file", "--type-add",
+        "-t",      "-T",               "--pre",      "--pre-glob", "--sort",    "--sortr",     "-g",            "--glob",
+        "--iglob", "-E",               "--encoding", "-j",         "--threads", "--max-depth", "-A",            "--after-context",
+        "-B",      "--before-context", "-C",         "--context",  "-m",        "--max-count",
+    };
+    for (names) |name| if (std.mem.eql(u8, arg, name)) return true;
+    return false;
+}
+
+/// Shared with config resolution so values resembling config flags stay values.
+pub fn requiresNextArg(arg: []const u8) bool {
+    if (takesValue(arg)) return true;
+    if (arg.len <= 2 or arg[0] != '-' or arg[1] == '-') return false;
+    for (arg[1..], 1..) |c, i| {
+        if (takesValue(&.{ '-', c })) return i + 1 == arg.len;
+    }
+    return false;
+}
+
+pub fn handleFlag(allocator: std.mem.Allocator, state: *ParseState, buffers: *ParseBuffers, argv: []const []const u8, index: *usize) !ScalarFlagResult {
+    const arg = argv[index.*];
+    if (std.mem.startsWith(u8, arg, "--")) {
+        if (std.mem.indexOfScalar(u8, arg, '=')) |equals| {
+            const name = arg[0..equals];
+            const attached = [_][]const u8{ name, arg[equals + 1 ..] };
+            var attached_index: usize = 0;
+            return if (try handleValueFlag(allocator, state, buffers, &attached, &attached_index, name)) .handled else .unhandled;
+        }
+        const scalar = handleScalarFlag(state, arg);
+        if (scalar != .unhandled) return scalar;
+        return if (try handleValueFlag(allocator, state, buffers, argv, index, arg)) .handled else .unhandled;
+    }
+    for (arg[1..], 1..) |c, i| {
+        const name = [_]u8{ '-', c };
+        const scalar = handleScalarFlag(state, &name);
+        switch (scalar) {
+            .help, .version => return scalar,
+            .handled => continue,
+            .unhandled => {},
+        }
+        if (i + 1 < arg.len) {
+            const attached = [_][]const u8{ &name, arg[i + 1 ..] };
+            var attached_index: usize = 0;
+            return if (try handleValueFlag(allocator, state, buffers, &attached, &attached_index, &name)) .handled else .unhandled;
+        }
+        return if (try handleValueFlag(allocator, state, buffers, argv, index, &name)) .handled else .unhandled;
+    }
+    return .handled;
+}
+
 pub fn handleScalarFlag(state: *ParseState, arg: []const u8) ScalarFlagResult {
     if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return .help;
     if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-V")) return .version;
@@ -177,6 +229,10 @@ pub fn handleValueFlag(
     index: *usize,
     arg: []const u8,
 ) !bool {
+    if (std.mem.eql(u8, arg, "-f") or std.mem.eql(u8, arg, "--file")) {
+        try buffers.pattern_files.append(allocator, try requireNextArg(argv, index));
+        return true;
+    }
     if (std.mem.eql(u8, arg, "-e") or std.mem.eql(u8, arg, "--regexp")) {
         try buffers.explicit_patterns.append(allocator, try requireNextArg(argv, index));
         return true;

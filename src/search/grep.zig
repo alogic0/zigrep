@@ -203,6 +203,8 @@ pub const Searcher = struct {
             const result = (try self.firstMatchFrom(haystack, offset)) orelse break;
             defer result.match.deinit(self.allocator);
 
+            // A terminating newline does not create another input line.
+            if (haystack.len == 0 or (result.match.span.start.? == haystack.len and haystack[haystack.len - 1] == '\n')) break;
             const report = buildReport(path, haystack, result.match.span);
             try emit(context, report);
             matched = true;
@@ -336,15 +338,18 @@ pub const Searcher = struct {
     fn firstMatchFrom(self: *Searcher, haystack: []const u8, offset: usize) SearchError!?FirstMatchResult {
         if (offset > haystack.len) return null;
 
-        const slice = haystack[offset..];
-        const found = self.engine.firstMatch(self.program, slice) catch |err| switch (err) {
-            error.InvalidUtf8 => try self.firstByteMatch(slice),
+        var base: usize = 0;
+        const found = (if (offset == 0) self.engine.firstMatch(self.program, haystack) else self.engine.firstMatchFrom(self.program, haystack, offset)) catch |err| switch (err) {
+            error.InvalidUtf8 => blk: {
+                base = offset;
+                break :blk try self.firstByteMatch(haystack[offset..]);
+            },
             else => return err,
         } orelse return null;
 
         var adjusted = found;
-        addOffsetToCapture(&adjusted.span, offset);
-        for (adjusted.groups) |*group| addOffsetToCapture(group, offset);
+        addOffsetToCapture(&adjusted.span, base);
+        for (adjusted.groups) |*group| addOffsetToCapture(group, base);
         return .{ .match = adjusted };
     }
 };

@@ -41,6 +41,8 @@ fn finalizeRunParse(
 
     const owned_paths = try buffers.paths.toOwnedSlice(allocator);
     errdefer allocator.free(owned_paths);
+    const owned_pattern_files = try buffers.pattern_files.toOwnedSlice(allocator);
+    errdefer allocator.free(owned_pattern_files);
     const owned_globs = try buffers.globs.toOwnedSlice(allocator);
     errdefer allocator.free(owned_globs);
     const owned_pre_globs = try buffers.pre_globs.toOwnedSlice(allocator);
@@ -55,6 +57,8 @@ fn finalizeRunParse(
     return .{ .run = .{
         .pattern = pattern_info.pattern,
         .owned_pattern = pattern_info.owned_pattern,
+        .pattern_files = owned_pattern_files,
+        .has_inline_pattern = state.positional_pattern != null or buffers.explicit_patterns.items.len != 0,
         .paths = owned_paths,
         .used_default_path = state.used_default_path,
         .globs = owned_globs,
@@ -87,7 +91,7 @@ fn finalizeRunParse(
         .filename_flag_seen = state.filename_flag_seen,
         .line_number_flag_seen = state.line_number_flag_seen,
         .column_number_flag_seen = state.column_number_flag_seen,
-        .fixed_strings = pattern_info.fixed_strings,
+        .fixed_strings = if (owned_pattern_files.len != 0) state.fixed_strings else pattern_info.fixed_strings,
         .list_files = state.list_files,
         .sort_mode = state.sort_mode,
         .sort_reverse = state.sort_reverse,
@@ -104,7 +108,7 @@ fn normalizeState(
 ) !void {
     if (state.unrestricted_level >= 1) state.no_ignore = true;
     if (state.unrestricted_level >= 2) state.include_hidden = true;
-    if (state.unrestricted_level >= 3) state.binary_mode = .text;
+    if (state.unrestricted_level >= 3 and !state.list_files) state.binary_mode = .text;
     if (buffers.paths.items.len == 0) {
         try buffers.paths.append(allocator, ".");
         state.used_default_path = true;
@@ -118,7 +122,7 @@ fn validateRunState(
     buffers: *const ParseBuffers,
 ) CliError!void {
     if (state.list_files) {
-        if (state.positional_pattern != null or buffers.explicit_patterns.items.len != 0 or state.fixed_strings or state.invert_match or state.search_compressed or
+        if (state.positional_pattern != null or buffers.explicit_patterns.items.len != 0 or buffers.pattern_files.items.len != 0 or state.fixed_strings or state.invert_match or state.search_compressed or
             state.preprocessor != null or state.multiline or state.multiline_dotall or
             state.max_count != null or state.context_before != 0 or state.context_after != 0 or
             state.output_format != .text or state.report_mode != .lines or
@@ -132,7 +136,7 @@ fn validateRunState(
     }
 
     if (state.positional_pattern != null and buffers.explicit_patterns.items.len != 0) return error.InvalidFlagCombination;
-    if (state.positional_pattern == null and buffers.explicit_patterns.items.len == 0) return error.MissingPattern;
+    if (state.positional_pattern == null and buffers.explicit_patterns.items.len == 0 and buffers.pattern_files.items.len == 0) return error.MissingPattern;
     if (state.preprocessor == null and buffers.pre_globs.items.len != 0) return error.InvalidFlagCombination;
     if (state.multiline_dotall and !state.multiline) return error.InvalidFlagCombination;
     if ((state.context_before != 0 or state.context_after != 0) and
@@ -187,6 +191,7 @@ fn buildPatternInfo(
     }
 
     if (buffers.explicit_patterns.items.len == 0) {
+        if (state.positional_pattern == null) return .{ .pattern = "", .fixed_strings = false, .show_stats = state.show_stats };
         if (state.fixed_strings) {
             const escaped = try escapeRegexLiteralAlloc(allocator, state.positional_pattern.?);
             return .{
@@ -250,7 +255,7 @@ fn escapeRegexLiteralAlloc(allocator: std.mem.Allocator, pattern: []const u8) ![
     return escaped.toOwnedSlice(allocator);
 }
 
-fn appendEscapedRegexLiteral(
+pub fn appendEscapedRegexLiteral(
     out: *std.ArrayList(u8),
     allocator: std.mem.Allocator,
     pattern: []const u8,

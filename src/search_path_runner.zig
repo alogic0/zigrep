@@ -99,6 +99,7 @@ pub fn searchPath(
     };
 
     const entries = try zigrep.search.walk.collectFilesWithWarnings(io, allocator, root_path, .{
+        .strip_dot_prefix = traversal.used_default_path,
         .include_hidden = traversal.include_hidden,
         .follow_symlinks = traversal.follow_symlinks,
         .max_depth = traversal.max_depth,
@@ -192,6 +193,7 @@ pub fn listPathFiles(
 
         var listed: usize = 0;
         zigrep.search.walk.walk(io, allocator, root_path, .{
+            .strip_dot_prefix = traversal.used_default_path,
             .include_hidden = traversal.include_hidden,
             .follow_symlinks = traversal.follow_symlinks,
             .max_depth = traversal.max_depth,
@@ -211,6 +213,7 @@ pub fn listPathFiles(
     }
 
     const entries = try zigrep.search.walk.collectFilesWithWarnings(io, allocator, root_path, .{
+        .strip_dot_prefix = traversal.used_default_path,
         .include_hidden = traversal.include_hidden,
         .follow_symlinks = traversal.follow_symlinks,
         .max_depth = traversal.max_depth,

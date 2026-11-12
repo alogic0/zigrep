@@ -2,6 +2,10 @@ const std = @import("std");
 const t = @import("test_context.zig");
 const testing = std.testing;
 
+test {
+    _ = @import("rg_compat_tests.zig");
+}
+
 test "built CLI reports its release version and exit statuses" {
     var ctx = try t.Context.init();
     defer ctx.deinit();

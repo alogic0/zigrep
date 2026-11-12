@@ -59,6 +59,7 @@ pub const ParseState = struct {
 
 pub const ParseBuffers = struct {
     explicit_patterns: std.ArrayList([]const u8) = .empty,
+    pattern_files: std.ArrayList([]const u8) = .empty,
     paths: std.ArrayList([]const u8) = .empty,
     globs: std.ArrayList(GlobSpec) = .empty,
     pre_globs: std.ArrayList([]const u8) = .empty,
@@ -69,6 +70,7 @@ pub const ParseBuffers = struct {
 
     pub fn deinit(self: *@This(), allocator: std.mem.Allocator) void {
         self.explicit_patterns.deinit(allocator);
+        self.pattern_files.deinit(allocator);
         self.paths.deinit(allocator);
         self.globs.deinit(allocator);
         self.pre_globs.deinit(allocator);

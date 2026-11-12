@@ -1,4 +1,5 @@
 const std = @import("std");
+const flag_helpers = @import("cli_parse_helpers.zig");
 
 pub const max_config_bytes: usize = 64 * 1024;
 
@@ -29,18 +30,17 @@ pub fn resolveArgs(
     var no_config = false;
     var explicit_config_path: ?[]const u8 = null;
     var stop_parsing_flags = false;
-    var pattern_started = false;
 
     var index: usize = 1;
     while (index < argv.len) : (index += 1) {
         const arg = argv[index];
-        if (!stop_parsing_flags and !pattern_started and std.mem.eql(u8, arg, "--")) {
+        if (!stop_parsing_flags and std.mem.eql(u8, arg, "--")) {
             stop_parsing_flags = true;
             try passthrough.append(allocator, arg);
             continue;
         }
 
-        if (!stop_parsing_flags and !pattern_started and arg.len > 0 and arg[0] == '-') {
+        if (!stop_parsing_flags and arg.len > 1 and arg[0] == '-') {
             if (std.mem.eql(u8, arg, "--no-config")) {
                 no_config = true;
                 continue;
@@ -51,9 +51,19 @@ pub fn resolveArgs(
                 explicit_config_path = argv[index];
                 continue;
             }
+            if (std.mem.startsWith(u8, arg, "--config-path=")) {
+                explicit_config_path = arg["--config-path=".len..];
+                continue;
+            }
+            if (flag_helpers.requiresNextArg(arg)) {
+                try passthrough.append(allocator, arg);
+                index += 1;
+                if (index >= argv.len) return error.MissingFlagValue;
+                try passthrough.append(allocator, argv[index]);
+                continue;
+            }
         }
 
-        if (!pattern_started) pattern_started = true;
         try passthrough.append(allocator, arg);
     }
 

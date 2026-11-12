@@ -30,43 +30,33 @@ pub fn parseArgs(allocator: std.mem.Allocator, argv: []const []const u8) !ParseR
     var buffers: ParseBuffers = .{};
     defer buffers.deinit(allocator);
     var stop_parsing_flags = false;
-    var positional_mode = false;
 
     var index: usize = 1;
     while (index < argv.len) : (index += 1) {
         const arg = argv[index];
-        if (!stop_parsing_flags and !positional_mode and std.mem.eql(u8, arg, "--")) {
+        if (!stop_parsing_flags and std.mem.eql(u8, arg, "--")) {
             stop_parsing_flags = true;
-            positional_mode = true;
             continue;
         }
 
-        if (!stop_parsing_flags and !positional_mode and arg.len > 0 and arg[0] == '-') {
-            switch (cli_parse_helpers.handleScalarFlag(&state, arg)) {
+        if (!stop_parsing_flags and arg.len > 1 and arg[0] == '-') {
+            switch (try cli_parse_helpers.handleFlag(allocator, &state, &buffers, argv, &index)) {
                 .help => return .help,
                 .version => return .version,
                 .handled => continue,
                 .unhandled => {},
             }
-            if (try cli_parse_helpers.handleValueFlag(
-                allocator,
-                &state,
-                &buffers,
-                argv,
-                &index,
-                arg,
-            )) {
-                continue;
-            }
             return error.UnknownFlag;
         }
 
-        positional_mode = true;
-        if (!state.list_files and state.positional_pattern == null and buffers.explicit_patterns.items.len == 0) {
-            state.positional_pattern = arg;
-        } else {
-            try buffers.paths.append(allocator, arg);
-        }
+        try buffers.paths.append(allocator, arg);
+    }
+    // Explicit patterns can occur after paths, so classify positionals only
+    // after all options have been read.
+    if (!state.list_files and buffers.explicit_patterns.items.len == 0 and
+        buffers.pattern_files.items.len == 0 and buffers.paths.items.len != 0)
+    {
+        state.positional_pattern = buffers.paths.orderedRemove(0);
     }
     return cli_validation.finalizeParse(allocator, &state, &buffers);
 }
@@ -128,6 +118,7 @@ pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
         \\  -S, --smart-case      use ignore-case unless the pattern has uppercase letters
         \\  -F, --fixed-strings   treat the pattern as a literal string
         \\  -e, --regexp PATTERN  provide the search pattern explicitly
+        \\  -f, --file PATH       read patterns, one per line; use - for stdin
         \\  -r, --replace TEXT    print matches with each matched span replaced by TEXT
         \\  --text                search binary files and print normal match output
         \\  --binary              search binary files but suppress matching line content
@@ -166,6 +157,7 @@ pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
         \\  --column              print match columns
         \\  --no-column           suppress match columns
         \\  --                    stop parsing flags
+        \\Options may also follow PATTERN or PATH; short values may be attached (-A3).
         \\
     , .{argv0});
 }

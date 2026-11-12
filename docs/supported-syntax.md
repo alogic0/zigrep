@@ -218,6 +218,7 @@ The current CLI supports:
 - Case-insensitive search with `-i` / `--ignore-case` and `-S` / `--smart-case`
 - Literal search with `-F` / `--fixed-strings`
 - Explicit pattern passing with repeated `-e` / `--regexp`
+- Pattern files with repeated `-f` / `--file` (one pattern per line, `-` for stdin)
 - Case-sensitive path glob filtering with repeated `-g` / `--glob`
 - File type filters with `-t`, `-T`, `--type-add`, and `--type-list`
 - Candidate-file listing with `--files`
@@ -242,12 +243,21 @@ The current CLI supports:
 - Output toggles with `-H`/`--with-filename`, `--no-filename`, `-n`/`--line-number`, `--no-line-number`, `--column`, and `--no-column`
 - `--` to terminate flag parsing
 
+Options may appear before or after the pattern and paths. Short flags can be
+combined (`-ni`) and values attached (`-A42`, `-fpatterns.txt`); long value
+options also accept `=` (`--glob=*.zig`). Use `--` before positional arguments
+that begin with a dash. Explicit `-e` or `-f` options make all positionals paths,
+even when the options appear after them.
+
 Code-search note:
 
 - `-F` or `--fixed-strings` treats the pattern literally instead of as regex syntax
 - `-e PATTERN` or `--regexp PATTERN` provides the pattern explicitly and is the intended way to search for patterns beginning with `-`
 - repeated `-e` flags are allowed and currently compose as one OR-style search
 - repeated `-e` also composes with `-F`; each explicit fixed string is escaped independently before search
+- `-f` combines with `-e` and `-F`; CRLF and an unterminated final pattern are accepted
+- an empty pattern file matches nothing, while a blank pattern line matches every input line
+- `^` and `$` refer to line boundaries by default; scoped `(?-m:...)` keeps absolute-anchor semantics
 - `--files` lists candidate files after traversal, ignore filtering, glob filtering, hidden-file policy, symlink policy, and type filtering
 
 `--files` note:
@@ -523,7 +533,9 @@ Stdin note:
 - normal line output, `--count`, and `--only-matching` omit the filename prefix by default on stdin
 - path-oriented stdin output uses the label `stdin`
 - `--files-with-matches`, `--files-without-match`, `--json`, and `--null` use that `stdin` label when they need a path value
-- `--files` remains invalid on piped stdin because file-list mode is path traversal, not content search
+- `--files` traverses paths regardless of redirected stdin and does not read that stream
+- `-f -` consumes stdin as patterns; without explicit search paths it then searches `.`
+- explicit path searches, file listing, and help/version output do not wait for unrelated stdin
 
 Output is line-oriented. When enabled, prefixes are emitted in this order:
 

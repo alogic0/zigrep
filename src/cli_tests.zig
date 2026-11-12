@@ -109,7 +109,7 @@ test "writeFatalError prints ripgrep-like created-sort message" {
     );
 }
 
-test "parseArgs treats version-like args as positional after the pattern starts" {
+test "parseArgs recognizes options after positionals until the terminator" {
     const testing = std.testing;
 
     const parsed = try parseArgs(testing.allocator, &.{ "zigrep", "needle", "--version" });
@@ -120,14 +120,13 @@ test "parseArgs treats version-like args as positional after the pattern starts"
     };
 
     switch (parsed) {
-        .run => |opts| {
-            try testing.expectEqualStrings("needle", opts.pattern);
-            try testing.expectEqual(@as(usize, 1), opts.paths.len);
-            try testing.expectEqualStrings("--version", opts.paths[0]);
-            try testing.expect(!opts.used_default_path);
-        },
-        .help, .version, .type_list => return error.TestExpectedEqual,
+        .version => {},
+        else => return error.TestExpectedEqual,
     }
+
+    const literal = try parseArgs(testing.allocator, &.{ "zigrep", "needle", "--", "--version" });
+    defer cli.deinitParseResult(literal, testing.allocator);
+    try testing.expectEqualStrings("--version", literal.run.paths[0]);
 }
 
 test "parseArgs treats help-like args as positional after terminator" {

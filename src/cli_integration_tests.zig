@@ -895,13 +895,14 @@ test "runCli stdin only-matching omits filename prefix by default" {
     try testing.expectEqualStrings("", run.stderr);
 }
 
-test "runCli rejects files mode on piped stdin with no explicit path" {
+test "runCli files mode ignores piped content with no explicit path" {
     const testing = std.testing;
 
-    try testing.expectError(
-        error.InvalidFlagCombination,
-        cli_test_support.runCliCapturedWithStdin(testing.allocator, &.{ "zigrep", "--files" }, "ignored\n"),
-    );
+    const run = try cli_test_support.runCliCapturedWithStdin(testing.allocator, &.{ "zigrep", "--files", "-g", "build.zig" }, "ignored\n");
+    defer run.deinit(testing.allocator);
+    try testing.expectEqual(@as(u8, 0), run.exit_code);
+    try testing.expect(std.mem.endsWith(u8, run.stdout, "build.zig\n"));
+    try testing.expectEqualStrings("", run.stderr);
 }
 
 test "runCli ignore-case matches differing literal case" {

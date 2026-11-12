@@ -100,6 +100,8 @@ pub const ParseHints = struct {
 pub const CliOptions = struct {
     pattern: []const u8 = "",
     owned_pattern: ?[]u8 = null,
+    pattern_files: []const []const u8 = &.{},
+    has_inline_pattern: bool = true,
     paths: []const []const u8,
     used_default_path: bool = false,
     globs: []const GlobSpec = &.{},
@@ -206,6 +208,7 @@ pub const CliOptions = struct {
 
     pub fn deinit(self: CliOptions, allocator: std.mem.Allocator) void {
         if (self.owned_pattern) |pattern| allocator.free(pattern);
+        allocator.free(self.pattern_files);
         allocator.free(self.paths);
         allocator.free(self.globs);
         allocator.free(self.pre_globs);

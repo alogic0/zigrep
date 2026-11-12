@@ -5,6 +5,7 @@ pub const WalkOptions = struct {
     max_depth: ?usize = null,
     include_hidden: bool = false,
     follow_symlinks: bool = false,
+    strip_dot_prefix: bool = false,
 };
 
 pub const EntryKind = enum {
@@ -146,7 +147,10 @@ fn walkDir(
     while (try iter.next(io)) |child| {
         if (!options.include_hidden and isHidden(child.name)) continue;
 
-        const child_path = try std.fs.path.join(allocator, &.{ dir_path, child.name });
+        const child_path = if (options.strip_dot_prefix and std.mem.eql(u8, dir_path, "."))
+            try allocator.dupe(u8, child.name)
+        else
+            try std.fs.path.join(allocator, &.{ dir_path, child.name });
         defer allocator.free(child_path);
 
         const child_depth = depth + 1;
