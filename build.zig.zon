@@ -76,8 +76,11 @@
     // A directory listed here means that all files within, recursively, are included.
     .paths = .{
         "build.zig",
+        "build_tools.zig",
         "build.zig.zon",
+        "versions.zon",
         "src",
+        "tools",
         "vendor",
         ".zigversion",
         "LICENSE",

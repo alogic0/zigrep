@@ -43,6 +43,26 @@ Run the benchmark harness:
 zig build bench
 ```
 
+## Development tools
+
+Run the combined build, formatting, version-consistency, source-digest, unit,
+and subprocess checks with `zig build check`. The subprocess tests and logged
+command runner currently require a native Linux host.
+
+```bash
+zig build test-cli                     # exercise the compiled CLI
+zig build test-tools                   # test tools in disposable workspaces
+zig build version -- get               # check the application release version
+zig build version -- set 0.3.13         # choose and synchronize a new release
+zig build source-audit                 # source metrics and import graph summary
+zig build source-audit -- --json       # machine-readable audit
+zig build run-checked -- smoke -- zig build bench-smoke
+```
+
+The tools are native Zig and include pinned provider sources, so they need no
+Python interpreter or sibling checkouts. See [docs/tooling.md](docs/tooling.md)
+for command options, test coverage, and source provenance.
+
 ## Run
 
 Run through the Zig build step:
