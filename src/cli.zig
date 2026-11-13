@@ -135,6 +135,11 @@ pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
         \\  --multiline-dotall    make '.' match newlines in multiline mode
         \\  -j, --threads N       use up to N worker threads
         \\  --max-depth N         limit entry depth from each explicit path
+        \\  -M, --max-columns N   omit text lines exceeding N bytes; 0 is unlimited
+        \\  --max-columns-preview
+        \\                        show the start of long lines instead of omitting them
+        \\  --no-max-columns-preview
+        \\                        disable long-line previews
         \\  -A, --after-context N
         \\                        print N trailing context lines
         \\  -B, --before-context N

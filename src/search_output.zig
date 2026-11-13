@@ -15,6 +15,59 @@ pub const ReplacementSegment = struct {
     replacement: []const u8,
 };
 
+pub const LineMatchCounts = struct {
+    total: usize,
+    remaining: usize,
+};
+
+/// Return a complete-character prefix, treating each invalid UTF-8 byte as one.
+pub fn previewEnd(bytes: []const u8, columns: usize) usize {
+    if (columns >= bytes.len) return bytes.len;
+    var index: usize = 0;
+    var count: usize = 0;
+    while (index < bytes.len and count < columns) : (count += 1) {
+        const len = std.unicode.utf8ByteSequenceLength(bytes[index]) catch 1;
+        const valid = index + len <= bytes.len and if (std.unicode.utf8Decode(bytes[index .. index + len])) |_| true else |_| false;
+        index += if (valid) len else 1;
+    }
+    return index;
+}
+
+pub fn writePreviewSuffix(writer: *std.Io.Writer, counts: ?LineMatchCounts) !void {
+    if (counts) |known| {
+        try writer.print(" [... {d} more {s}]", .{ known.remaining, if (known.remaining == 1) "match" else "matches" });
+    } else {
+        try writer.writeAll(" [... omitted end of long line]");
+    }
+}
+
+pub fn writeLongLineNotice(writer: *std.Io.Writer, is_context: bool, counts: ?LineMatchCounts) !void {
+    if (is_context) {
+        try writer.writeAll("[Omitted long context line]");
+    } else if (counts) |known| {
+        try writer.print("[Omitted long line with {d} matches]", .{known.total});
+    } else {
+        try writer.writeAll("[Omitted long matching line]");
+    }
+}
+
+pub fn writeBoundedLine(
+    writer: *std.Io.Writer,
+    line: []const u8,
+    terminated: bool,
+    output: OutputOptions,
+    is_context: bool,
+    counts: ?LineMatchCounts,
+    display_mode: DisplayMode,
+) !void {
+    if (output.max_columns == 0 or line.len +| @intFromBool(terminated) <= output.max_columns) {
+        return writeDisplayLine(writer, line, display_mode);
+    }
+    if (!output.max_columns_preview) return writeLongLineNotice(writer, is_context, counts);
+    try writeDisplayLine(writer, line[0..previewEnd(line, output.max_columns)], display_mode);
+    try writePreviewSuffix(writer, counts);
+}
+
 pub const JsonEventStats = struct {
     bytes_searched: usize,
     bytes_printed: usize,
@@ -149,6 +202,16 @@ pub fn writeReport(
     output: OutputOptions,
     display_mode: DisplayMode,
 ) !void {
+    return writeReportWithCounts(writer, report, output, display_mode, null);
+}
+
+pub fn writeReportWithCounts(
+    writer: *std.Io.Writer,
+    report: zigrep.search.grep.MatchReport,
+    output: OutputOptions,
+    display_mode: DisplayMode,
+    counts: ?LineMatchCounts,
+) !void {
     var wrote_prefix = false;
     if (output.with_filename) {
         try writer.print("{s}", .{report.path});
@@ -169,7 +232,11 @@ pub fn writeReport(
         report.line[report.match_span.start - report.line_span.start .. report.match_span.end - report.line_span.start]
     else
         report.line;
-    try writeDisplayLine(writer, display_slice, display_mode);
+    const display_counts = if (output.only_matching and output.max_columns_preview)
+        LineMatchCounts{ .total = 1, .remaining = 0 }
+    else
+        counts;
+    try writeBoundedLine(writer, display_slice, !output.only_matching and report.line_terminated, output, false, display_counts, display_mode);
     try writer.writeByte('\n');
 }
 
@@ -179,6 +246,7 @@ pub fn writeReplacedLine(
     line_number: usize,
     column_number: usize,
     line: []const u8,
+    line_terminated: bool,
     line_span_start: usize,
     segments: []const ReplacementSegment,
     output: OutputOptions,
@@ -201,16 +269,53 @@ pub fn writeReplacedLine(
     }
     if (wrote_prefix) try writer.writeByte(':');
 
+    var display_length: usize = 0;
+    if (output.max_columns != 0) {
+        var length_cursor: usize = 0;
+        for (segments) |segment| {
+            const start = segment.match_span.start - line_span_start;
+            display_length +|= start - length_cursor;
+            display_length +|= segment.replacement.len;
+            length_cursor = segment.match_span.end - line_span_start;
+        }
+        display_length +|= line.len - length_cursor;
+        display_length +|= @intFromBool(line_terminated);
+    }
+    const limited = output.max_columns != 0 and display_length > output.max_columns;
+    if (limited and !output.max_columns_preview) {
+        try writeLongLineNotice(writer, false, .{ .total = segments.len, .remaining = 0 });
+        try writer.writeByte('\n');
+        return;
+    }
+
     var cursor: usize = 0;
+    var remaining = if (limited) output.max_columns else std.math.maxInt(usize);
+    var more: usize = 0;
     for (segments) |segment| {
         const relative_start = segment.match_span.start - line_span_start;
         const relative_end = segment.match_span.end - line_span_start;
-        try writeDisplayLine(writer, line[cursor..relative_start], display_mode);
-        try writeDisplayLine(writer, segment.replacement, display_mode);
+        try writePreviewPart(writer, line[cursor..relative_start], &remaining, display_mode);
+        if (remaining == 0) more += 1;
+        try writePreviewPart(writer, segment.replacement, &remaining, display_mode);
         cursor = relative_end;
     }
-    try writeDisplayLine(writer, line[cursor..], display_mode);
+    try writePreviewPart(writer, line[cursor..], &remaining, display_mode);
+    if (limited) try writePreviewSuffix(writer, .{ .total = segments.len, .remaining = more });
     try writer.writeByte('\n');
+}
+
+fn writePreviewPart(writer: *std.Io.Writer, bytes: []const u8, remaining: *usize, display_mode: DisplayMode) !void {
+    if (remaining.* == 0) return;
+    if (remaining.* == std.math.maxInt(usize)) return writeDisplayLine(writer, bytes, display_mode);
+    const end = previewEnd(bytes, remaining.*);
+    try writeDisplayLine(writer, bytes[0..end], display_mode);
+    var index: usize = 0;
+    while (index < end) {
+        const len = std.unicode.utf8ByteSequenceLength(bytes[index]) catch 1;
+        const valid = index + len <= end and if (std.unicode.utf8Decode(bytes[index .. index + len])) |_| true else |_| false;
+        index += if (valid) len else 1;
+        remaining.* -= 1;
+    }
 }
 
 pub fn writePrefixedDisplayBytes(
@@ -221,8 +326,23 @@ pub fn writePrefixedDisplayBytes(
     bytes: []const u8,
     output: OutputOptions,
     allow_newlines: bool,
+    last_line_terminated: bool,
     display_mode: DisplayMode,
 ) !void {
+    if (output.max_columns != 0 and allow_newlines) {
+        var start: usize = 0;
+        var index: usize = 0;
+        while (start < bytes.len or (start == 0 and bytes.len == 0)) : (index += 1) {
+            const end = std.mem.indexOfScalarPos(u8, bytes, start, '\n') orelse bytes.len;
+            try writePrefixedDisplayLine(writer, path, line_number + index, if (index == 0) column_number else 1, bytes[start..end], end < bytes.len or last_line_terminated, output, display_mode);
+            if (end == bytes.len) break;
+            start = end + 1;
+        }
+        return;
+    }
+    if (output.max_columns != 0) {
+        return writePrefixedDisplayLine(writer, path, line_number, column_number, bytes, last_line_terminated, output, display_mode);
+    }
     var wrote_prefix = false;
     if (output.with_filename) {
         try writer.print("{s}", .{path});
@@ -241,6 +361,38 @@ pub fn writePrefixedDisplayBytes(
     if (wrote_prefix) try writer.writeByte(':');
     try writeDisplayBytes(writer, bytes, allow_newlines, display_mode);
     try writer.writeByte('\n');
+}
+
+fn writePrefixedDisplayLine(
+    writer: *std.Io.Writer,
+    path: []const u8,
+    line_number: usize,
+    column_number: usize,
+    bytes: []const u8,
+    terminated: bool,
+    output: OutputOptions,
+    display_mode: DisplayMode,
+) !void {
+    const report: zigrep.search.grep.MatchReport = .{
+        .path = path,
+        .line_number = line_number,
+        .column_number = column_number,
+        .line = bytes,
+        .line_terminated = terminated,
+        .line_span = .{ .start = 0, .end = bytes.len },
+        .match_span = .{ .start = 0, .end = bytes.len },
+    };
+    const counts: ?LineMatchCounts = if (output.only_matching)
+        (if (output.max_columns_preview) .{ .total = 1, .remaining = 0 } else null)
+    else if (output.column_number)
+        .{ .total = 1, .remaining = @intFromBool(column_number - 1 >= previewEnd(bytes, output.max_columns)) }
+    else
+        null;
+    var effective_output = output;
+    // These bytes are already the selected text; preserve actual terminators
+    // inside multiline matches rather than treating them as generated output.
+    effective_output.only_matching = false;
+    try writeReportWithCounts(writer, report, effective_output, display_mode, counts);
 }
 
 pub fn writeDisplayBytes(

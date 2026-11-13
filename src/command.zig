@@ -9,6 +9,8 @@ pub const OutputOptions = struct {
     null_path_terminator: bool = false,
     heading: bool = false,
     replacement: ?[]const u8 = null,
+    max_columns: usize = 0,
+    max_columns_preview: bool = false,
 };
 
 pub const OutputFormat = enum {

@@ -11,6 +11,7 @@ test {
     _ = @import("fixed_pattern_tests.zig");
     _ = @import("raw_byte_planner_tests.zig");
     _ = @import("max_count_context_tests.zig");
+    _ = @import("max_columns_tests.zig");
 }
 
 test "built CLI reports its release version and exit statuses" {

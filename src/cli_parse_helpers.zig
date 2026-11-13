@@ -20,7 +20,7 @@ pub fn takesValue(arg: []const u8) bool {
         "-e",      "--regexp",         "-f",         "--file",     "-r",        "--replace",   "--ignore-file", "--type-add",
         "-t",      "-T",               "--pre",      "--pre-glob", "--sort",    "--sortr",     "-g",            "--glob",
         "--iglob", "-E",               "--encoding", "-j",         "--threads", "--max-depth", "-A",            "--after-context",
-        "-B",      "--before-context", "-C",         "--context",  "-m",        "--max-count",
+        "-B",      "--before-context", "-C",         "--context",  "-m",        "--max-count", "-M",            "--max-columns",
     };
     for (names) |name| if (std.mem.eql(u8, arg, name)) return true;
     return false;
@@ -68,6 +68,14 @@ pub fn handleFlag(allocator: std.mem.Allocator, state: *ParseState, buffers: *Pa
 }
 
 pub fn handleScalarFlag(state: *ParseState, arg: []const u8) ScalarFlagResult {
+    if (std.mem.eql(u8, arg, "--max-columns-preview")) {
+        state.output.max_columns_preview = true;
+        return .handled;
+    }
+    if (std.mem.eql(u8, arg, "--no-max-columns-preview")) {
+        state.output.max_columns_preview = false;
+        return .handled;
+    }
     if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) return .help;
     if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-V")) return .version;
     if (std.mem.eql(u8, arg, "--unrestricted")) {
@@ -301,6 +309,10 @@ pub fn handleValueFlag(
     }
     if (std.mem.eql(u8, arg, "--max-depth")) {
         state.max_depth = try parseNonNegativeUsize(try requireNextArg(argv, index));
+        return true;
+    }
+    if (std.mem.eql(u8, arg, "-M") or std.mem.eql(u8, arg, "--max-columns")) {
+        state.output.max_columns = try parseNonNegativeUsize(try requireNextArg(argv, index));
         return true;
     }
     if (std.mem.eql(u8, arg, "-A") or std.mem.eql(u8, arg, "--after-context")) {

@@ -19,6 +19,7 @@ const ReplacedLine = struct {
     line_number: usize,
     column_number: usize,
     line: []const u8,
+    line_terminated: bool,
     line_span: zigrep.search.report.Span,
     segments: []ReplacementSegment,
 };
@@ -40,6 +41,11 @@ pub fn writeFileReports(
     }
     if (output.replacement != null and !output.only_matching) {
         return writeFileReportsReplacing(allocator, writer, searcher, path, bytes, encoding, output, max_count, display_mode);
+    }
+    if (output_format == .text and output.max_columns != 0 and output.column_number and !output.only_matching) {
+        const haystack = if (try zigrep.search.io.decodeToUtf8Alloc(allocator, bytes, encoding)) |decoded| decoded else bytes;
+        defer if (haystack.ptr != bytes.ptr) allocator.free(haystack);
+        return writeFileReportsWithMatchCounts(writer, searcher, path, haystack, output, max_count, display_mode);
     }
     if (output.only_matching) {
         std.debug.assert(max_count == null or max_count.? > 0);
@@ -154,6 +160,56 @@ pub fn writeFileReports(
         .matched_lines = context.matched_lines,
         .matches = context.matches,
     };
+}
+
+fn writeFileReportsWithMatchCounts(
+    writer: *std.Io.Writer,
+    searcher: *zigrep.search.grep.Searcher,
+    path: []const u8,
+    haystack: []const u8,
+    output: OutputOptions,
+    max_count: ?usize,
+    display_mode: DisplayMode,
+) !ReportSummary {
+    const Context = struct {
+        writer: *std.Io.Writer,
+        output: OutputOptions,
+        max_count: ?usize,
+        display_mode: DisplayMode,
+        pending: ?zigrep.search.grep.MatchReport = null,
+        counts: search_output.LineMatchCounts = .{ .total = 0, .remaining = 0 },
+        preview_end: usize = 0,
+        matched_lines: usize = 0,
+
+        fn flush(self: *@This()) !void {
+            if (self.pending) |report| {
+                try search_output.writeReportWithCounts(self.writer, report, self.output, self.display_mode, self.counts);
+                self.pending = null;
+            }
+        }
+
+        fn emit(self: *@This(), report: zigrep.search.grep.MatchReport) !void {
+            if (self.pending == null or self.pending.?.line_span.start != report.line_span.start) {
+                try self.flush();
+                if (self.max_count) |limit| {
+                    if (self.matched_lines >= limit) return error.MaxCountReached;
+                }
+                self.pending = report;
+                self.preview_end = report.line_span.start + search_output.previewEnd(report.line, self.output.max_columns);
+                self.counts = .{ .total = 0, .remaining = 0 };
+                self.matched_lines += 1;
+            }
+            self.counts.total += 1;
+            if (report.match_span.start >= self.preview_end) self.counts.remaining += 1;
+        }
+    };
+    var context = Context{ .writer = writer, .output = output, .max_count = max_count, .display_mode = display_mode };
+    _ = searcher.forEachMatchReport(path, haystack, &context, Context.emit) catch |err| switch (err) {
+        error.MaxCountReached => true,
+        else => return err,
+    };
+    try context.flush();
+    return .{ .matched = context.matched_lines != 0, .matched_lines = context.matched_lines, .matches = context.matched_lines };
 }
 
 pub fn writeFileLines(
@@ -325,6 +381,7 @@ fn writeFileReportsReplacing(
                 .line_number = report.line_number,
                 .column_number = report.column_number,
                 .line = report.line,
+                .line_terminated = report.line_terminated,
                 .line_span = report.line_span,
                 .segments = segments,
             });
@@ -353,6 +410,7 @@ fn writeFileReportsReplacing(
             line.line_number,
             line.column_number,
             line.line,
+            line.line_terminated,
             line.line_span.start,
             line.segments,
             output,
@@ -423,6 +481,7 @@ fn writeFileOnlyMatchingReplacement(
                 replacement,
                 effective_output,
                 false,
+                false,
                 self.display_mode,
             );
         }
@@ -457,6 +516,7 @@ fn writeContextLine(
     path: []const u8,
     line_number: usize,
     line: []const u8,
+    line_terminated: bool,
     output: OutputOptions,
     display_mode: DisplayMode,
 ) !void {
@@ -471,7 +531,7 @@ fn writeContextLine(
         wrote_prefix = true;
     }
     if (wrote_prefix) try writer.writeByte('-');
-    try search_output.writeDisplayLine(writer, line, display_mode);
+    try search_output.writeBoundedLine(writer, line, line_terminated, output, true, null, display_mode);
     try writer.writeByte('\n');
 }
 
@@ -516,6 +576,8 @@ fn writeFileReportsWithContext(
     const MatchLine = struct {
         line_index: usize,
         report: zigrep.search.grep.MatchReport,
+        counts: search_output.LineMatchCounts,
+        preview_end: usize,
     };
 
     const Collector = struct {
@@ -523,17 +585,33 @@ fn writeFileReportsWithContext(
         line_spans: []const zigrep.search.report.Span,
         items: *std.ArrayList(MatchLine),
         limit: ContextMatchLimit,
+        output: OutputOptions,
         next_line_index: usize = 0,
 
         fn emit(self: *@This(), report: zigrep.search.grep.MatchReport) !void {
+            const count_matches = self.output.max_columns != 0 and self.output.column_number;
+            if (count_matches and self.items.items.len != 0) {
+                const last = &self.items.items[self.items.items.len - 1];
+                if (last.report.line_span.start == report.line_span.start) {
+                    last.counts.total += 1;
+                    if (report.match_span.start >= last.preview_end) last.counts.remaining += 1;
+                    return;
+                }
+            }
             while (self.next_line_index < self.line_spans.len and self.line_spans[self.next_line_index].start != report.line_span.start) {
                 self.next_line_index += 1;
             }
             if (self.next_line_index >= self.line_spans.len) return error.InvalidFlagCombination;
             if (!self.limit.accept(report.line_number)) return IterationStop.MaxCountReached;
-            try self.items.append(self.allocator, .{ .line_index = self.next_line_index, .report = report });
+            const preview_end = report.line_span.start + search_output.previewEnd(report.line, self.output.max_columns);
+            try self.items.append(self.allocator, .{
+                .line_index = self.next_line_index,
+                .report = report,
+                .counts = .{ .total = 1, .remaining = @intFromBool(report.match_span.start >= preview_end) },
+                .preview_end = preview_end,
+            });
             if (self.limit.max_count) |limit| {
-                if (self.limit.after == 0 and self.limit.selected_lines >= limit) return IterationStop.MaxCountReached;
+                if (!count_matches and self.limit.after == 0 and self.limit.selected_lines >= limit) return IterationStop.MaxCountReached;
             }
         }
     };
@@ -549,9 +627,14 @@ fn writeFileReportsWithContext(
         .line_spans = line_spans,
         .items = &matched_lines,
         .limit = .{ .max_count = max_count, .after = context_after },
+        .output = output,
     };
 
-    _ = searcher.forEachLineReport(path, haystack, &collector, Collector.emit) catch |err| switch (err) {
+    const count_matches = output.max_columns != 0 and output.column_number;
+    _ = (if (count_matches)
+        searcher.forEachMatchReport(path, haystack, &collector, Collector.emit)
+    else
+        searcher.forEachLineReport(path, haystack, &collector, Collector.emit)) catch |err| switch (err) {
         IterationStop.MaxCountReached => true,
         else => return err,
     };
@@ -584,9 +667,10 @@ fn writeFileReportsWithContext(
         previous_included = line_index;
 
         if (matched_indexes[line_index]) |match_index| {
-            try search_output.writeReport(writer, matched_lines.items[match_index].report, output, display_mode);
+            const match_line = matched_lines.items[match_index];
+            try search_output.writeReportWithCounts(writer, match_line.report, output, display_mode, if (count_matches) match_line.counts else null);
         } else {
-            try writeContextLine(writer, path, line_index + 1, haystack[line_span.start..line_span.end], output, display_mode);
+            try writeContextLine(writer, path, line_index + 1, haystack[line_span.start..line_span.end], line_span.end < haystack.len, output, display_mode);
         }
     }
 
@@ -647,6 +731,7 @@ fn writeFileReportsWithContextReplacing(
                 .line_number = report.line_number,
                 .column_number = report.column_number,
                 .line = report.line,
+                .line_terminated = report.line_terminated,
                 .line_span = report.line_span,
                 .segments = segments,
             });
@@ -706,13 +791,14 @@ fn writeFileReportsWithContextReplacing(
                 line.line_number,
                 line.column_number,
                 line.line,
+                line.line_terminated,
                 line.line_span.start,
                 line.segments,
                 output,
                 display_mode,
             );
         } else {
-            try writeContextLine(writer, path, line_index + 1, haystack[line_span.start..line_span.end], output, display_mode);
+            try writeContextLine(writer, path, line_index + 1, haystack[line_span.start..line_span.end], line_span.end < haystack.len, output, display_mode);
         }
     }
 

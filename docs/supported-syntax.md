@@ -238,6 +238,7 @@ The current CLI supports:
 - Worker-count control with `-j` or `--threads`
 - Result ordering with `--sort` / `--sortr` for `path`, `modified`, and `accessed`
 - Walk depth limiting with `--max-depth`
+- Text line length limiting with `-M` / `--max-columns` and `--max-columns-preview`
 - Context lines with `-A` / `--after-context`, `-B` / `--before-context`, and `-C` / `--context`
 - Matching-line limit with `-m` or `--max-count`
 - Count-only output with `-c` or `--count`
@@ -266,6 +267,21 @@ not descend into directory roots. A limit of 1 includes each directory root's
 immediate files; 2 also includes files in its immediate subdirectories. The
 limit applies to normal search, `--files`, and followed symlinks. Each path in
 a multi-root invocation starts its own depth count.
+
+`-M N` or `--max-columns N` replaces text lines exceeding N bytes with an
+omission notice. The original line terminator counts toward the limit, while
+filename, line-number, and column prefixes do not. `--max-columns-preview`
+shows up to N complete UTF-8 characters followed by an omission marker instead;
+invalid bytes keep the normal escaped-text handling. Use
+`--no-max-columns-preview` to disable previews. A limit of 0 is unlimited, and
+preview alone has no effect. Attached values (`-M200`, `--max-columns=200`)
+are accepted.
+
+The limit covers matching lines, context, inverted selection, replacements,
+and multiline text. With `-o`, it applies to each printed match or replacement
+instead of the entire source line. Match selection, counts, path-only modes,
+quiet status, and JSON events retain their normal behavior; JSON line data is
+never truncated.
 
 Code-search note:
 

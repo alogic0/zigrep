@@ -73,6 +73,7 @@ pub fn writeFileOnlyMatchingMultiline(
                 self.haystack[report.match_span.start..report.match_span.end],
                 self.output,
                 true,
+                false,
                 self.display_mode,
             );
             self.matches += 1;
@@ -223,7 +224,7 @@ pub fn writeFileReportsWithContextMultiline(
 
         previous_included = line_index;
         const line_span = line_spans[line_index];
-        try writeContextLine(writer, path, line_index + 1, haystack[line_span.start..line_span.end], output, display_mode);
+        try writeContextLine(writer, path, line_index + 1, haystack[line_span.start..line_span.end], line_span.end < haystack.len, output, display_mode);
         line_index += 1;
     }
 
@@ -321,6 +322,7 @@ fn writeMultilineReportBlock(
         haystack[info.block.block_span.start..info.block.block_span.end],
         output,
         true,
+        info.block.block_span.end < haystack.len and haystack[info.block.block_span.end] == '\n',
         display_mode,
     );
 }
@@ -366,6 +368,7 @@ fn writeContextLine(
     path: []const u8,
     line_number: usize,
     line: []const u8,
+    line_terminated: bool,
     output: OutputOptions,
     display_mode: DisplayMode,
 ) !void {
@@ -380,6 +383,6 @@ fn writeContextLine(
         wrote_prefix = true;
     }
     if (wrote_prefix) try writer.writeByte('-');
-    try search_output.writeDisplayLine(writer, line, display_mode);
+    try search_output.writeBoundedLine(writer, line, line_terminated, output, true, null, display_mode);
     try writer.writeByte('\n');
 }
