@@ -9,6 +9,7 @@ test {
     _ = @import("output_scaling_tests.zig");
     _ = @import("max_depth_tests.zig");
     _ = @import("fixed_pattern_tests.zig");
+    _ = @import("raw_byte_planner_tests.zig");
 }
 
 test "built CLI reports its release version and exit statuses" {

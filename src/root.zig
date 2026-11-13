@@ -36,5 +36,12 @@ test {
     std.testing.refAllDecls(@This());
     _ = search.report;
     _ = search.walk;
+    _ = search.grep;
+    _ = search.glob;
+    _ = search.ignore;
+    _ = search.io;
+    _ = search.preprocess;
+    _ = search.schedule;
+    _ = search.types;
     _ = @import("search/literal_set.zig");
 }

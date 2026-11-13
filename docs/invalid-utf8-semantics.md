@@ -11,8 +11,11 @@ searchable text but still contain invalid UTF-8 bytes.
   raw-byte matcher, default mode uses that raw-byte path too.
 - If a file is classified as text, both default mode and `--text` use the same
   raw-byte matcher semantics on invalid UTF-8 input.
-- The current implementation has a planner fast path plus a general raw-byte VM
-  fallback, both operating against the original file bytes.
+- The current implementation uses proven literal and simple anchor fast paths
+  plus a general raw-byte VM, all operating against the original file bytes.
+  Repetition, captures, classes, and nested alternatives use the VM after
+  [newly enabled tests](plans/2026-11-13-dormant-grep-tests.md) exposed differences
+  in the legacy planner's execution. The literal-set optimization is retained.
 - Those literal-byte paths now cover UTF-8 literals from the pattern too, not
   just ASCII-only literals.
 - The current raw-byte path also covers simple concat sequences built from

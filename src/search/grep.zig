@@ -654,7 +654,7 @@ fn expectInvalidUtf8MatchSpan(pattern: []const u8, haystack: []const u8, expecte
     const found = (try searcher.firstByteMatch(haystack)).?;
     defer found.deinit(testing.allocator);
 
-    try testing.expectEqual(expected, .{
+    try testing.expectEqual(expected, Span{
         .start = found.span.start.?,
         .end = found.span.end.?,
     });
@@ -702,26 +702,23 @@ fn patternNeedsGeneralVm(pattern: BytePattern) bool {
 }
 
 fn termNeedsGeneralVm(term: ByteTerm) bool {
+    // The legacy planner does not preserve greedy UTF-8 repetition, repeated
+    // captures, or progress through repeated zero-width atoms. Keep these on
+    // the general raw-byte VM until equivalent planner execution is proven.
+    if (term.min != 1 or term.max != 1) return true;
     return atomNeedsGeneralVm(term.atom);
 }
 
 fn atomNeedsGeneralVm(atom: ByteAtom) bool {
     return switch (atom) {
-        .any_byte => true,
-        .alternation => |patterns| blk: {
-            for (patterns) |pattern| {
-                if (patternNeedsGeneralVm(pattern)) break :blk true;
-            }
-            break :blk false;
-        },
-        .literal,
+        .any_byte,
+        .alternation,
         .class,
         .utf8_class,
-        .anchor_start,
-        .anchor_end,
         .save_start,
         .save_end,
-        => false,
+        => true,
+        .literal, .anchor_start, .anchor_end => false,
     };
 }
 
@@ -2076,7 +2073,7 @@ test "reportFirstMatch accepts broad folded BMP case-insensitive range" {
     )).?;
     defer report.deinit(testing.allocator);
 
-    try testing.expectEqualStrings("A", report.match_text);
+    try testing.expectEqualStrings("A", report.line[report.match_span.start - report.line_span.start .. report.match_span.end - report.line_span.start]);
 }
 
 test "reportFirstMatch accepts universal Unicode case-insensitive range" {
@@ -2091,7 +2088,7 @@ test "reportFirstMatch accepts universal Unicode case-insensitive range" {
     )).?;
     defer report.deinit(testing.allocator);
 
-    try testing.expectEqualStrings("a", report.match_text);
+    try testing.expectEqualStrings("a", report.line[report.match_span.start - report.line_span.start .. report.match_span.end - report.line_span.start]);
 }
 
 test "Searcher can report exact literal matches on invalid UTF-8 through byte fallback" {
@@ -2100,7 +2097,7 @@ test "Searcher can report exact literal matches on invalid UTF-8 through byte fa
     var searcher = try Searcher.init(testing.allocator, "needle", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("sample.bin", "xx\xffneedleyy").?;
+    const report = (try searcher.reportFirstByteMatch("sample.bin", "xx\xffneedleyy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqualStrings("sample.bin", report.path);
@@ -2305,13 +2302,15 @@ test "Searcher byte fallback supports long quantified larger UTF-8 ranges" {
     try testing.expectEqual(@as(usize, builder.items.len), report.match_span.end - report.match_span.start);
 }
 
-test "Searcher byte fallback is limited to exact literal patterns" {
+test "Searcher byte fallback supports dot over an invalid byte" {
     const testing = std.testing;
 
     var searcher = try Searcher.init(testing.allocator, "a.b", .{});
     defer searcher.deinit();
 
-    try testing.expect(searcher.reportFirstByteMatch("sample.bin", "a\xffb") == null);
+    const report = (try searcher.reportFirstByteMatch("sample.bin", "a\xffb")).?;
+    defer report.deinit(testing.allocator);
+    try testing.expectEqual(Span{ .start = 0, .end = 3 }, report.match_span);
 }
 
 test "Searcher byte plan inventory records current unsupported structural shapes" {
@@ -2320,7 +2319,7 @@ test "Searcher byte plan inventory records current unsupported structural shapes
     try expectBytePlan("^+", true);
     try expectBytePlan("x(ab)y", true);
     try expectBytePlan("x(a.[0-9]b)y", true);
-    try expectBytePlan("x(^ab)y", true);
+    try expectBytePlan("x(^ab)y", false);
     try expectBytePlan("(^ab)y", false);
     try expectBytePlan("\\d+", false);
     try expectBytePlan("\\D+", false);
@@ -2337,18 +2336,18 @@ test "Searcher byte fallback supports anchored literal start and end patterns" {
 
     var start_searcher = try Searcher.init(testing.allocator, "^needle", .{});
     defer start_searcher.deinit();
-    try testing.expect(start_searcher.reportFirstByteMatch("start.bin", "needle\xfftail") != null);
-    try testing.expect(start_searcher.reportFirstByteMatch("start.bin", "xxneedle") == null);
+    try testing.expect((try start_searcher.reportFirstByteMatch("start.bin", "needle\xfftail")) != null);
+    try testing.expect((try start_searcher.reportFirstByteMatch("start.bin", "xxneedle")) == null);
 
     var end_searcher = try Searcher.init(testing.allocator, "needle$", .{});
     defer end_searcher.deinit();
-    try testing.expect(end_searcher.reportFirstByteMatch("end.bin", "xx\xffneedle") != null);
-    try testing.expect(end_searcher.reportFirstByteMatch("end.bin", "needlexx") == null);
+    try testing.expect((try end_searcher.reportFirstByteMatch("end.bin", "xx\xffneedle")) != null);
+    try testing.expect((try end_searcher.reportFirstByteMatch("end.bin", "needlexx")) == null);
 
     var full_searcher = try Searcher.init(testing.allocator, "^needle$", .{});
     defer full_searcher.deinit();
-    try testing.expect(full_searcher.reportFirstByteMatch("full.bin", "needle") != null);
-    try testing.expect(full_searcher.reportFirstByteMatch("full.bin", "needle\xff") == null);
+    try testing.expect((try full_searcher.reportFirstByteMatch("full.bin", "needle")) != null);
+    try testing.expect((try full_searcher.reportFirstByteMatch("full.bin", "needle\xff")) == null);
 }
 
 test "Searcher byte fallback supports quantified bare start anchors" {
@@ -2633,7 +2632,8 @@ test "Searcher supports inline case-fold groups" {
     var local_off = try Searcher.init(testing.allocator, "(?i:a)(?-i:A)", .{});
     defer local_off.deinit();
     try testing.expect((try local_off.reportFirstMatch("sample.txt", "aA")) != null);
-    try testing.expect((try local_off.reportFirstMatch("sample.txt", "AA")) == null);
+    try testing.expect((try local_off.reportFirstMatch("sample.txt", "AA")) != null);
+    try testing.expect((try local_off.reportFirstMatch("sample.txt", "Aa")) == null);
 
     var unicode_local = try Searcher.init(testing.allocator, "(?i:ω)", .{});
     defer unicode_local.deinit();
@@ -2721,7 +2721,7 @@ test "Searcher supports grouped inline flag bundles" {
 
     var ascii_word = try Searcher.init(testing.allocator, "(?i-u:\\w+)", .{});
     defer ascii_word.deinit();
-    try testing.expect(ascii_word.hasBytePlan());
+    try testing.expect(!ascii_word.hasBytePlan());
     try testing.expect((try ascii_word.reportFirstMatch("sample.txt", "A")) != null);
     try testing.expect((try ascii_word.reportFirstMatch("sample.txt", "Ж")) == null);
 }
@@ -2889,19 +2889,21 @@ test "Searcher handles Unicode property items inside character classes" {
 
     const raw_report = (try searcher.reportFirstByteMatch("raw.bin", "\xffж7")).?;
     defer raw_report.deinit(testing.allocator);
-    try testing.expectEqual(Span{ .start = 0, .end = 4 }, raw_report.match_span);
+    try testing.expectEqual(Span{ .start = 1, .end = 4 }, raw_report.match_span);
 
-    var script_class = try Searcher.init(testing.allocator, "[\\p{Greek}\\p{ASCII}]+", .{});
+    try testing.expectError(error.MultilineRequired, Searcher.init(testing.allocator, "[\\p{Greek}\\p{ASCII}]+", .{}));
+    var script_class = try Searcher.init(testing.allocator, "[\\p{Greek}\\p{ASCII}]+", .{ .multiline = true });
     defer script_class.deinit();
     try testing.expect(!script_class.hasBytePlan());
     try testing.expect((try script_class.reportFirstMatch("sample.txt", "ΩA")) != null);
 
-    var any_class = try Searcher.init(testing.allocator, "[\\p{Any}\\P{Whitespace}]+", .{});
+    try testing.expectError(error.MultilineRequired, Searcher.init(testing.allocator, "[\\p{Any}\\P{Whitespace}]+", .{}));
+    var any_class = try Searcher.init(testing.allocator, "[\\p{Any}\\P{Whitespace}]+", .{ .multiline = true });
     defer any_class.deinit();
     try testing.expect(!any_class.hasBytePlan());
     const raw_any_report = (try any_class.reportFirstByteMatch("raw.bin", "\xffA")).?;
     defer raw_any_report.deinit(testing.allocator);
-    try testing.expectEqual(Span{ .start = 0, .end = 2 }, raw_any_report.match_span);
+    try testing.expectEqual(Span{ .start = 1, .end = 2 }, raw_any_report.match_span);
 }
 
 test "Searcher keeps Unicode shorthand and boundary patterns off the byte planner" {
@@ -3020,7 +3022,7 @@ test "Searcher byte fallback supports ASCII literal alternation" {
     var searcher = try Searcher.init(testing.allocator, "foo|needle|bar", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("alt.bin", "xx\xffneedleyy").?;
+    const report = (try searcher.reportFirstByteMatch("alt.bin", "xx\xffneedleyy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 4), report.column_number);
@@ -3034,7 +3036,7 @@ test "Searcher byte fallback supports simple dot-separated ASCII patterns" {
     var searcher = try Searcher.init(testing.allocator, "a.b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("dot.bin", "xxa\xffbyy").?;
+    const report = (try searcher.reportFirstByteMatch("dot.bin", "xxa\xffbyy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3048,7 +3050,7 @@ test "Searcher byte fallback keeps dot from matching newlines" {
     var searcher = try Searcher.init(testing.allocator, "a.b", .{});
     defer searcher.deinit();
 
-    try testing.expect(searcher.reportFirstByteMatch("dot.bin", "a\nb") == null);
+    try testing.expect((try searcher.reportFirstByteMatch("dot.bin", "a\nb")) == null);
 }
 
 test "Searcher byte fallback supports simple ASCII class patterns" {
@@ -3057,7 +3059,7 @@ test "Searcher byte fallback supports simple ASCII class patterns" {
     var searcher = try Searcher.init(testing.allocator, "a[0-9]b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("class.bin", "xxa\xffb a7b").?;
+    const report = (try searcher.reportFirstByteMatch("class.bin", "xxa\xffb a7b")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 7), report.column_number);
@@ -3070,7 +3072,7 @@ test "Searcher byte fallback supports negated ASCII class patterns" {
     var searcher = try Searcher.init(testing.allocator, "a[^x]b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("negated.bin", "a\xffb").?;
+    const report = (try searcher.reportFirstByteMatch("negated.bin", "a\xffb")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 1), report.column_number);
@@ -3083,7 +3085,7 @@ test "Searcher byte fallback supports mixed dot and class sequences" {
     var searcher = try Searcher.init(testing.allocator, "a.[0-9]b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("mixed.bin", "xxa\xff7byy").?;
+    const report = (try searcher.reportFirstByteMatch("mixed.bin", "xxa\xff7byy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3096,7 +3098,7 @@ test "Searcher byte fallback supports fixed counted repetition" {
     var searcher = try Searcher.init(testing.allocator, "ab{2}c", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("repeat.bin", "xxabbcyy").?;
+    const report = (try searcher.reportFirstByteMatch("repeat.bin", "xxabbcyy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3109,7 +3111,7 @@ test "Searcher byte fallback supports fixed repetition over wildcard and class a
     var searcher = try Searcher.init(testing.allocator, "a.{2}[0-9]{2}b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("repeat-mixed.bin", "xa\xffy42bz").?;
+    const report = (try searcher.reportFirstByteMatch("repeat-mixed.bin", "xa\xffy42bz")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 2), report.column_number);
@@ -3122,7 +3124,7 @@ test "Searcher byte fallback supports plus repetition over literal atoms" {
     var searcher = try Searcher.init(testing.allocator, "ab+c", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("repeat.bin", "xxabbbc").?;
+    const report = (try searcher.reportFirstByteMatch("repeat.bin", "xxabbbc")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3135,7 +3137,7 @@ test "Searcher byte fallback supports star repetition over wildcard atoms" {
     var searcher = try Searcher.init(testing.allocator, "a.*b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("star.bin", "xa\xffy42bz").?;
+    const report = (try searcher.reportFirstByteMatch("star.bin", "xa\xffy42bz")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 2), report.column_number);
@@ -3148,7 +3150,7 @@ test "Searcher byte fallback supports bounded repetition over class atoms" {
     var searcher = try Searcher.init(testing.allocator, "a[0-9]{1,3}b", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("range.bin", "xa42bz").?;
+    const report = (try searcher.reportFirstByteMatch("range.bin", "xa42bz")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 2), report.column_number);
@@ -3161,8 +3163,8 @@ test "Searcher byte fallback supports optional repetition" {
     var searcher = try Searcher.init(testing.allocator, "ab?c", .{});
     defer searcher.deinit();
 
-    try testing.expect(searcher.reportFirstByteMatch("optional.bin", "ac") != null);
-    try testing.expect(searcher.reportFirstByteMatch("optional.bin", "abc") != null);
+    try testing.expect((try searcher.reportFirstByteMatch("optional.bin", "ac")) != null);
+    try testing.expect((try searcher.reportFirstByteMatch("optional.bin", "abc")) != null);
 }
 
 test "Searcher byte fallback treats simple groups transparently" {
@@ -3171,7 +3173,7 @@ test "Searcher byte fallback treats simple groups transparently" {
     var searcher = try Searcher.init(testing.allocator, "(a.[0-9]b)", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group.bin", "xxa\xff7byy").?;
+    const report = (try searcher.reportFirstByteMatch("group.bin", "xxa\xff7byy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3184,11 +3186,12 @@ test "Searcher byte fallback supports grouped literal concatenation inside a lar
     var searcher = try Searcher.init(testing.allocator, "x(ab)y", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group-seq.bin", "zzx\xffabyy").?;
+    try testing.expect((try searcher.reportFirstByteMatch("group-seq.bin", "zzx\xffabyy")) == null);
+    const report = (try searcher.reportFirstByteMatch("group-seq.bin", "zz\xffxabyy")).?;
     defer report.deinit(testing.allocator);
 
-    try testing.expectEqual(@as(usize, 3), report.column_number);
-    try testing.expectEqual(Span{ .start = 2, .end = 7 }, report.match_span);
+    try testing.expectEqual(@as(usize, 4), report.column_number);
+    try testing.expectEqual(Span{ .start = 3, .end = 7 }, report.match_span);
 }
 
 test "Searcher byte fallback supports grouped multi-term concatenation inside a larger sequence" {
@@ -3197,7 +3200,7 @@ test "Searcher byte fallback supports grouped multi-term concatenation inside a 
     var searcher = try Searcher.init(testing.allocator, "x(a.[0-9]b)y", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group-seq.bin", "zzxa\xff7byy").?;
+    const report = (try searcher.reportFirstByteMatch("group-seq.bin", "zzxa\xff7byy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3264,7 +3267,7 @@ test "Searcher byte fallback supports repetition over grouped literal subpattern
     var searcher = try Searcher.init(testing.allocator, "(ab)+c", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group-repeat.bin", "xxababc").?;
+    const report = (try searcher.reportFirstByteMatch("group-repeat.bin", "xxababc")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3293,7 +3296,7 @@ test "Searcher byte fallback supports counted repetition over grouped simple byt
     var searcher = try Searcher.init(testing.allocator, "(a[0-9]){2}", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group-repeat.bin", "xa4a2z").?;
+    const report = (try searcher.reportFirstByteMatch("group-repeat.bin", "xa4a2z")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 2), report.column_number);
@@ -3306,7 +3309,7 @@ test "Searcher byte fallback supports grouped alternation inside a byte sequence
     var searcher = try Searcher.init(testing.allocator, "a(ab|cd)e", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group-alt.bin", "xxacdeyy").?;
+    const report = (try searcher.reportFirstByteMatch("group-alt.bin", "xxacdeyy")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3319,7 +3322,7 @@ test "Searcher byte fallback supports grouped alternation with mixed simple bran
     var searcher = try Searcher.init(testing.allocator, "a((b.)|([0-9]x))c", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("group-alt.bin", "xa7xcz").?;
+    const report = (try searcher.reportFirstByteMatch("group-alt.bin", "xa7xcz")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 2), report.column_number);
@@ -3332,7 +3335,7 @@ test "Searcher byte fallback supports quantified grouped alternation" {
     var searcher = try Searcher.init(testing.allocator, "((ab)|(cd))+e", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("alt-repeat.bin", "xxabcdabe").?;
+    const report = (try searcher.reportFirstByteMatch("alt-repeat.bin", "xxabcdabe")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 3), report.column_number);
@@ -3379,7 +3382,7 @@ test "Searcher byte fallback supports counted repetition over grouped alternatio
     var searcher = try Searcher.init(testing.allocator, "((a[0-9])|(b.)){2}c", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("alt-repeat.bin", "xa4b\xffc").?;
+    const report = (try searcher.reportFirstByteMatch("alt-repeat.bin", "xa4b\xffc")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 2), report.column_number);
@@ -3416,8 +3419,8 @@ test "Searcher byte fallback supports quantified grouped alternation with an emp
     var searcher = try Searcher.init(testing.allocator, "((|ab))+c", .{});
     defer searcher.deinit();
 
-    try testing.expect(searcher.reportFirstByteMatch("empty-alt-repeat.bin", "c") != null);
-    try testing.expect(searcher.reportFirstByteMatch("empty-alt-repeat.bin", "abc") != null);
+    try testing.expect((try searcher.reportFirstByteMatch("empty-alt-repeat.bin", "c")) != null);
+    try testing.expect((try searcher.reportFirstByteMatch("empty-alt-repeat.bin", "abc")) != null);
 }
 
 test "Searcher byte fallback supports counted repetition over empty alternation branches" {
@@ -3426,8 +3429,8 @@ test "Searcher byte fallback supports counted repetition over empty alternation 
     var searcher = try Searcher.init(testing.allocator, "((|ab)){2}c", .{});
     defer searcher.deinit();
 
-    try testing.expect(searcher.reportFirstByteMatch("empty-alt-repeat.bin", "c") != null);
-    try testing.expect(searcher.reportFirstByteMatch("empty-alt-repeat.bin", "abc") != null);
+    try testing.expect((try searcher.reportFirstByteMatch("empty-alt-repeat.bin", "c")) != null);
+    try testing.expect((try searcher.reportFirstByteMatch("empty-alt-repeat.bin", "abc")) != null);
 }
 
 test "Searcher byte fallback supports empty alternation branches inside a sequence" {
@@ -3436,8 +3439,8 @@ test "Searcher byte fallback supports empty alternation branches inside a sequen
     var searcher = try Searcher.init(testing.allocator, "a(|b)c", .{});
     defer searcher.deinit();
 
-    try testing.expect(searcher.reportFirstByteMatch("empty-alt.bin", "ac") != null);
-    try testing.expect(searcher.reportFirstByteMatch("empty-alt.bin", "abc") != null);
+    try testing.expect((try searcher.reportFirstByteMatch("empty-alt.bin", "ac")) != null);
+    try testing.expect((try searcher.reportFirstByteMatch("empty-alt.bin", "abc")) != null);
 }
 
 test "Searcher byte fallback supports empty capture groups inside a sequence" {
@@ -3449,7 +3452,7 @@ test "Searcher byte fallback supports empty capture groups inside a sequence" {
     const found = (try searcher.firstByteMatch("xx\xffabyy")).?;
     defer found.deinit(testing.allocator);
 
-    try testing.expectEqual(Span{ .start = 3, .end = 5 }, found.span);
+    try testing.expectEqual(regex.Vm.Capture{ .start = 3, .end = 5 }, found.span);
     try testing.expectEqual(@as(usize, 1), found.groups.len);
     try testing.expectEqual(@as(?usize, 4), found.groups[0].start);
     try testing.expectEqual(@as(?usize, 4), found.groups[0].end);
@@ -3461,7 +3464,7 @@ test "Searcher byte fallback supports anchored empty matches" {
     var searcher = try Searcher.init(testing.allocator, "^$", .{});
     defer searcher.deinit();
 
-    const report = searcher.reportFirstByteMatch("empty.bin", "").?;
+    const report = (try searcher.reportFirstByteMatch("empty.bin", "")).?;
     defer report.deinit(testing.allocator);
 
     try testing.expectEqual(@as(usize, 1), report.line_number);
