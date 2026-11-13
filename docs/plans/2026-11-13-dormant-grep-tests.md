@@ -48,4 +48,4 @@ A native CLI regression also covers raw Unicode repetition, replacement
 captures, repeated captures, and zero-width progress. Debug and ReleaseFast
 checks each pass all 451 tests. Investigation and qualification logs are in
 `local-state/grep-context-followups/`; the original qualified 0.3.17 executable
-is preserved separately during this follow-up.
+was preserved separately until the later 0.3.19 release was qualified and installed.

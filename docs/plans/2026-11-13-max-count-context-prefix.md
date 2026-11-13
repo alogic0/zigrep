@@ -40,5 +40,14 @@ ripgrep and zigrep use different streams for timing diagnostics. The
 original 41-pattern manifest still produces identical output in 0.02 seconds.
 
 Qualification and installation records are retained under
-`local-state/grep-context-followups/`. The previously qualified 0.3.17 remains
-installed until the parent collector allows the later atomic replacement.
+`local-state/grep-context-followups/`. After the parent collector finished,
+0.3.19 was installed atomically and the installed original workload passed in
+0.02 seconds with byte-identical stdout, empty stderr, and exit status 0.
+The installed SHA-256 is
+`200d27a0047076a7fe060a39b3d73ac4aa06a510357ca12fefad8c02cc40fe91`.
+
+Completed task-owned caches, generated corpora, obsolete binary snapshots, and
+input fixtures were retired after verified before/after inventories, reclaiming
+1,804,275,712 allocated bytes. Source, evidence, the installed/build binaries,
+and preexisting local state were retained. The exact retirement record is
+`local-state/utility-retirement-20261113/record.json`.
