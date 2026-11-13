@@ -1162,3 +1162,17 @@ test "parseArgs rejects invalid numeric flags" {
         "src",
     }));
 }
+
+test "writeUsage documents automatic stdin detection and explicit dash behavior" {
+    const testing = std.testing;
+
+    var buf: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer buf.deinit();
+
+    try cli.writeUsage(&buf.writer, "zigrep");
+    const help = buf.written();
+    try testing.expect(std.mem.containsAtLeast(u8, help, 1, "piped/redirected stdin"));
+    try testing.expect(std.mem.containsAtLeast(u8, help, 1, "terminal or /dev/null"));
+    try testing.expect(std.mem.containsAtLeast(u8, help, 1, "use PATH \"-\" to force stdin"));
+    try testing.expect(std.mem.containsAtLeast(u8, help, 1, "\"./-\""));
+}

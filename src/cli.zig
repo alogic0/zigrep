@@ -93,8 +93,9 @@ pub fn isUsageError(err: anyerror) bool {
 pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
     try writer.print(
         \\usage: {s} [FLAGS] PATTERN [PATH...]
-        \\search recursively for PATTERN starting at each PATH, or "." when omitted
-        \\use PATH "-" to search stdin once; use "./-" for a file named "-"
+        \\search recursively for PATTERN starting at each PATH; when PATH is omitted,
+        \\search piped/redirected stdin, or "." if stdin is a terminal or /dev/null
+        \\use PATH "-" to force stdin (including /dev/null or with other paths); "./-" for file "-"
         \\  -h, --help            show this help
         \\  -V, --version         show program version
         \\  --config-path PATH    load default flags from PATH

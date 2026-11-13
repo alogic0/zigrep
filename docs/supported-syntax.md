@@ -221,7 +221,7 @@ group forms are rejected explicitly rather than being interpreted partially.
 The current CLI supports:
 
 - `zigrep [FLAGS] PATTERN [PATH...]`
-- Recursive search from each path, defaulting to `.`
+- Recursive search from each path; when omitted, searches piped/redirected stdin or defaults to `.` when stdin is a terminal or `/dev/null`
 - Hidden-file inclusion with `--hidden`
 - Ripgrep-style unrestricted search with `-u`, `-uu`, and `-uuu`
 - Ignore controls with `--ignore-file`, `--no-ignore`, `--no-ignore-vcs`, and `--no-ignore-parent`
@@ -600,8 +600,8 @@ Replace note:
 
 Stdin note:
 
-- when no explicit path is given and stdin is piped, `zigrep` searches stdin instead of defaulting to `.`
-- positional `-` explicitly searches stdin, alone or mixed with file paths;
+- when no explicit path is given, `zigrep` searches piped or redirected stdin and falls back to `.` when stdin is a terminal or `/dev/null`
+- positional `-` explicitly forces stdin (including when `/dev/null` is attached or when mixed with file paths);
   `./-` addresses a literal file named `-`
 - stdin is buffered once before searching; mixed inputs produce output in
   operand order, and only the first `-` operand is searched

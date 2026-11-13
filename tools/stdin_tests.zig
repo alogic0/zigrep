@@ -110,3 +110,62 @@ test "explicit stdin works with a real pipe and does not affect unrelated comman
         try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try child.wait(5_000));
     }
 }
+
+test "omitted path distinguishes piped or redirected stdin from /dev/null and explicit dash" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    try ctx.write("cwd.txt", "alpha from cwd\n");
+
+    const help = try ctx.cli(&.{"--help"});
+    try t.expectClean(help, 0, null);
+    try testing.expect(std.mem.containsAtLeast(u8, help.stdout, 1, "piped/redirected stdin"));
+    try testing.expect(std.mem.containsAtLeast(u8, help.stdout, 1, "terminal or /dev/null"));
+    try testing.expect(std.mem.containsAtLeast(u8, help.stdout, 1, "use PATH \"-\" to force stdin"));
+
+    // /dev/null stdin (both process runner .ignore and explicit /dev/null fd) with omitted PATH searches ".".
+    try t.expectClean(try ctx.cli(&.{ "--no-config", "alpha" }), 0, "cwd.txt:alpha from cwd\n");
+    try t.expectClean(try ctx.cli(&.{ "--no-config", "nonexistent" }), 1, "");
+    {
+        const dev_null = try std.Io.Dir.openFileAbsolute(t.io, "/dev/null", .{});
+        defer dev_null.close(t.io);
+        var spawn = try ctx.spawnOptions(t.options.binary, &.{ "--no-config", "alpha" });
+        spawn.stdin = .{ .file = dev_null };
+        try t.expectClean(try t.process.run(ctx.allocator(), t.io, .{ .spawn = spawn }), 0, "cwd.txt:alpha from cwd\n");
+
+        // Explicit "-" forces reading stdin even when /dev/null is attached.
+        var explicit_dash = try ctx.spawnOptions(t.options.binary, &.{ "--no-config", "alpha", "-" });
+        explicit_dash.stdin = .{ .file = dev_null };
+        try t.expectClean(try t.process.run(ctx.allocator(), t.io, .{ .spawn = explicit_dash }), 1, "");
+
+        // Explicit "-" combined with a path searches empty /dev/null stdin plus the named file.
+        var mixed_dash = try ctx.spawnOptions(t.options.binary, &.{ "--no-config", "-n", "alpha", "-", "cwd.txt" });
+        mixed_dash.stdin = .{ .file = dev_null };
+        try t.expectClean(try t.process.run(ctx.allocator(), t.io, .{ .spawn = mixed_dash }), 0, "cwd.txt:1:alpha from cwd\n");
+    }
+
+    // Real pipe stdin with omitted PATH searches stdin rather than ".".
+    {
+        const output = try t.files.createLog(t.io, .{ .path = try ctx.path(".pipe_stdout") });
+        defer output.close(t.io);
+        const errors = try t.files.createLog(t.io, .{ .path = try ctx.path(".pipe_stderr") });
+        defer errors.close(t.io);
+        var spawn = try ctx.spawnOptions(t.options.binary, &.{ "--no-config", "alpha" });
+        spawn.stdin = .pipe;
+        spawn.stdout = .{ .file = output };
+        spawn.stderr = .{ .file = errors };
+        var child = try t.process.Child.spawn(ctx.allocator(), t.io, spawn);
+        defer child.deinit();
+        var buffer: [128]u8 = undefined;
+        var writer = t.process.PipeWriter.init(child.stdin.?, t.io, &buffer);
+        try writer.interface.writeAll("alpha from pipe\nbeta\n");
+        try writer.interface.flush();
+        child.closeStdin();
+        try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, try child.wait(5_000));
+        try testing.expectEqualStrings("alpha from pipe\n", try ctx.read(".pipe_stdout"));
+        try testing.expectEqualStrings("", try ctx.read(".pipe_stderr"));
+    }
+
+    // Redirected file stdin with omitted PATH searches stdin rather than ".".
+    try t.expectClean(try ctx.cliInput(&.{ "--no-config", "alpha" }, "alpha from redirect\nbeta\n"), 0, "alpha from redirect\n");
+    try t.expectClean(try ctx.cliInput(&.{ "--no-config", "alpha" }, "beta only\n"), 1, "");
+}

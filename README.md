@@ -87,6 +87,17 @@ Run the built binary directly:
 ./zig-out/bin/zigrep PATTERN [PATH...]
 ```
 
+When `PATH` is omitted, `zigrep` automatically searches piped or redirected
+stdin and falls back to `"."` when stdin is a terminal or `/dev/null`:
+
+```bash
+printf 'alpha\nbeta\n' | ./zig-out/bin/zigrep --no-config 'alpha'
+```
+
+Pass `"-"` explicitly to force reading stdin even when `/dev/null` is attached
+or when combining stdin with file and directory paths; use `"./-"` for a file
+literally named `"-"`.
+
 ## Install
 
 To build and install into the default local prefix:
