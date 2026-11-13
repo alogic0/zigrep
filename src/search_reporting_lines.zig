@@ -475,6 +475,27 @@ fn writeContextLine(
     try writer.writeByte('\n');
 }
 
+const ContextMatchLimit = struct {
+    max_count: ?usize,
+    after: usize,
+    selected_lines: usize = 0,
+    last_selected_line: usize = 0,
+
+    fn accept(self: *ContextMatchLimit, line_number: usize) bool {
+        if (self.max_count) |limit| {
+            if (limit == 0) return false;
+            if (self.selected_lines >= limit) {
+                // Matches inside the final after-context keep their match
+                // formatting and captures, but cannot extend that context.
+                return line_number <= self.last_selected_line +| self.after;
+            }
+        }
+        self.selected_lines += 1;
+        self.last_selected_line = line_number;
+        return true;
+    }
+};
+
 fn writeFileReportsWithContext(
     allocator: std.mem.Allocator,
     writer: *std.Io.Writer,
@@ -501,7 +522,7 @@ fn writeFileReportsWithContext(
         allocator: std.mem.Allocator,
         line_spans: []const zigrep.search.report.Span,
         items: *std.ArrayList(MatchLine),
-        max_count: ?usize,
+        limit: ContextMatchLimit,
         next_line_index: usize = 0,
 
         fn emit(self: *@This(), report: zigrep.search.grep.MatchReport) !void {
@@ -509,9 +530,10 @@ fn writeFileReportsWithContext(
                 self.next_line_index += 1;
             }
             if (self.next_line_index >= self.line_spans.len) return error.InvalidFlagCombination;
+            if (!self.limit.accept(report.line_number)) return IterationStop.MaxCountReached;
             try self.items.append(self.allocator, .{ .line_index = self.next_line_index, .report = report });
-            if (self.max_count) |limit| {
-                if (self.items.items.len >= limit) return IterationStop.MaxCountReached;
+            if (self.limit.max_count) |limit| {
+                if (self.limit.after == 0 and self.limit.selected_lines >= limit) return IterationStop.MaxCountReached;
             }
         }
     };
@@ -526,7 +548,7 @@ fn writeFileReportsWithContext(
         .allocator = allocator,
         .line_spans = line_spans,
         .items = &matched_lines,
-        .max_count = max_count,
+        .limit = .{ .max_count = max_count, .after = context_after },
     };
 
     _ = searcher.forEachLineReport(path, haystack, &collector, Collector.emit) catch |err| switch (err) {
@@ -546,6 +568,8 @@ fn writeFileReportsWithContext(
 
     for (matched_lines.items, 0..) |match_line, match_index| {
         matched_indexes[match_line.line_index] = match_index;
+    }
+    for (matched_lines.items[0..collector.limit.selected_lines]) |match_line| {
         const start = match_line.line_index -| context_before;
         const end = @min(match_line.line_index + context_after + 1, line_spans.len);
         for (start..end) |line_index| include[line_index] = true;
@@ -593,12 +617,14 @@ fn writeFileReportsWithContextReplacing(
     const Collector = struct {
         allocator: std.mem.Allocator,
         items: *std.ArrayList(ReplacedLine),
-        max_count: ?usize,
+        limit: ContextMatchLimit,
         replacement_template: []const u8,
         capture_names: []const ?[]const u8,
 
         fn emit(self: *@This(), captured: zigrep.search.grep.CapturedMatchReport) !void {
             const report = captured.report;
+            const same_line = self.items.items.len != 0 and self.items.items[self.items.items.len - 1].line_span.start == report.line_span.start;
+            if (!same_line and !self.limit.accept(report.line_number)) return error.MaxCountReached;
             const replacement = try expandReplacementAlloc(
                 self.allocator,
                 self.replacement_template,
@@ -608,18 +634,11 @@ fn writeFileReportsWithContextReplacing(
                 report.line,
                 report.line_span.start,
             );
-            if (self.items.items.len != 0 and self.items.items[self.items.items.len - 1].line_span.start == report.line_span.start) {
+            if (same_line) {
                 var current = &self.items.items[self.items.items.len - 1];
                 current.segments = try self.allocator.realloc(current.segments, current.segments.len + 1);
                 current.segments[current.segments.len - 1] = .{ .match_span = report.match_span, .replacement = replacement };
                 return;
-            }
-
-            if (self.max_count) |limit| {
-                if (self.items.items.len >= limit) {
-                    self.allocator.free(replacement);
-                    return error.MaxCountReached;
-                }
             }
 
             const segments = try self.allocator.alloc(ReplacementSegment, 1);
@@ -637,7 +656,7 @@ fn writeFileReportsWithContextReplacing(
     var collector = Collector{
         .allocator = allocator,
         .items = &matched_lines,
-        .max_count = max_count,
+        .limit = .{ .max_count = max_count, .after = context_after },
         .replacement_template = output.replacement.?,
         .capture_names = searcher.captureNames(),
     };
@@ -663,6 +682,9 @@ fn writeFileReportsWithContextReplacing(
     for (matched_lines.items, 0..) |match_line, match_index| {
         const line_index = match_line.line_number - 1;
         matched_indexes[line_index] = match_index;
+    }
+    for (matched_lines.items[0..collector.limit.selected_lines]) |match_line| {
+        const line_index = match_line.line_number - 1;
         const start = line_index -| context_before;
         const end = @min(line_index + context_after + 1, line_spans.len);
         for (start..end) |idx| include[idx] = true;

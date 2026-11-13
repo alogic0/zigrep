@@ -325,8 +325,11 @@ Filename default note:
 
 `--max-count` note:
 
-- `-m N` or `--max-count N` stops after `N` matching lines per file
-- in normal output, that limits printed matching lines
+- `-m N` or `--max-count N` selects at most `N` matching lines per file
+- Additional matches inside the final after-context window retain match
+  separators, columns, replacement captures, and statistics, but do not extend
+  that window
+- without context, that limits printed matching lines
 - with `--count`, that limits the counted matching lines too
 - with `--only-matching`, `zigrep` still prints every match occurrence from the first `N` matching lines
 
