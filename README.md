@@ -53,7 +53,7 @@ command runner currently require a native Linux host.
 zig build test-cli                     # exercise the compiled CLI
 zig build test-tools                   # test tools in disposable workspaces
 zig build version -- get               # check the application release version
-zig build version -- set 0.3.15         # choose and synchronize a new release
+zig build version -- set 0.3.16         # choose and synchronize a new release
 zig build source-audit                 # source metrics and import graph summary
 zig build source-audit -- --json       # machine-readable audit
 zig build run-checked -- smoke -- zig build bench-smoke

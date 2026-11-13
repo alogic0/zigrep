@@ -134,7 +134,7 @@ pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
         \\  -U, --multiline       enable searching across multiple lines
         \\  --multiline-dotall    make '.' match newlines in multiline mode
         \\  -j, --threads N       use up to N worker threads
-        \\  --max-depth N         limit recursive walk depth
+        \\  --max-depth N         limit entry depth from each explicit path
         \\  -A, --after-context N
         \\                        print N trailing context lines
         \\  -B, --before-context N

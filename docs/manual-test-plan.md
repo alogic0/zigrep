@@ -153,7 +153,10 @@ Run:
 ```bash
 ./zig-out/bin/zigrep needle tree
 ./zig-out/bin/zigrep --hidden needle tree
+./zig-out/bin/zigrep --max-depth 0 needle tree
 ./zig-out/bin/zigrep --max-depth 1 needle tree
+./zig-out/bin/zigrep --files --max-depth 2 tree
+./zig-out/bin/zigrep --max-depth 0 needle tree/nested/child.txt
 ./zig-out/bin/zigrep --follow needle tree
 ```
 
@@ -161,6 +164,9 @@ Check:
 
 - hidden files are skipped unless `--hidden` is used
 - files deeper than `--max-depth` are excluded
+- depth 0 with only the directory root prints nothing and exits 1; depth 1
+  searches only `root.txt`, and depth 2 also lists `nested/child.txt`
+- explicitly named files are still searched at depth 0
 - symlink behavior matches `--follow`
 - results are not duplicated unexpectedly
 

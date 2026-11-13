@@ -7,6 +7,7 @@ test {
     _ = @import("stdin_tests.zig");
     _ = @import("class_punctuation_tests.zig");
     _ = @import("output_scaling_tests.zig");
+    _ = @import("max_depth_tests.zig");
 }
 
 test "built CLI reports its release version and exit statuses" {

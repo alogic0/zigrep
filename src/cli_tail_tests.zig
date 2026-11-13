@@ -209,7 +209,7 @@ test "runCli honors max depth in recursive search" {
 
     try testing.expectEqual(@as(u8, 0), shallow.exit_code);
     try testing.expect(std.mem.containsAtLeast(u8, shallow.stdout, 1, "root.txt:needle root"));
-    try testing.expect(std.mem.containsAtLeast(u8, shallow.stdout, 1, "child.txt:needle child"));
+    try testing.expect(!std.mem.containsAtLeast(u8, shallow.stdout, 1, "child.txt:needle child"));
     try testing.expect(!std.mem.containsAtLeast(u8, shallow.stdout, 1, "grandchild.txt"));
 }
 

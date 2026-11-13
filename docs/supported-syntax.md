@@ -260,6 +260,13 @@ options also accept `=` (`--glob=*.zig`). Use `--` before positional arguments
 that begin with a dash. Explicit `-e` or `-f` options make all positionals paths,
 even when the options appear after them.
 
+`--max-depth N` counts every entry relative to each supplied path, which has
+depth 0. A limit of 0 searches or lists only explicitly named files and does
+not descend into directory roots. A limit of 1 includes each directory root's
+immediate files; 2 also includes files in its immediate subdirectories. The
+limit applies to normal search, `--files`, and followed symlinks. Each path in
+a multi-root invocation starts its own depth count.
+
 Code-search note:
 
 - `-F` or `--fixed-strings` treats the pattern literally instead of as regex syntax

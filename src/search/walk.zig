@@ -3,6 +3,7 @@ const glob = @import("glob.zig");
 
 pub const WalkOptions = struct {
     threads: usize = 0,
+    /// Maximum entry depth relative to each root; explicit files have depth 0.
     max_depth: ?usize = null,
     include_hidden: bool = false,
     follow_symlinks: bool = false,
@@ -146,6 +147,10 @@ fn walkDir(
     visitor: anytype,
     warning_handler: anytype,
 ) WalkError!void {
+    // Children are one level deeper; a directory at the limit is not entered.
+    if (options.max_depth) |max_depth| {
+        if (depth >= max_depth) return;
+    }
     if (!try rememberVisitedDir(io, allocator, visited_dirs, dir_path, allow_warn_skip, warning_handler)) return;
 
     var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch |err| {
@@ -194,9 +199,6 @@ fn walkDir(
             .directory => {
                 if (options.directory_filter) |filter| {
                     if (!try filter.allows(filter.context, child_path)) continue;
-                }
-                if (options.max_depth) |max_depth| {
-                    if (child_depth > max_depth) continue;
                 }
                 try walkDir(io, allocator, child_path, options, child_depth, true, visited_dirs, visitor, warning_handler);
             },
@@ -254,9 +256,6 @@ fn walkFollowedPath(
                 if (options.directory_filter) |filter| {
                     if (!try filter.allows(filter.context, path)) return;
                 }
-            }
-            if (options.max_depth) |max_depth| {
-                if (depth > max_depth) return;
             }
             try walkDir(io, allocator, path, options, depth, allow_warn_skip, visited_dirs, visitor, warning_handler);
         },
@@ -354,7 +353,7 @@ test "walk collects files recursively" {
     try testing.expectEqual(@as(usize, 3), entries.len);
 }
 
-test "walk honors max depth and hidden filtering" {
+test "walk honors hidden filtering" {
     const testing = std.testing;
 
     var tmp = std.testing.tmpDir(.{});
@@ -368,14 +367,13 @@ test "walk honors max depth and hidden filtering" {
     const root_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(root_path);
 
-    const shallow = try collectFiles(std.testing.io, testing.allocator, root_path, .{ .max_depth = 1 });
+    const visible = try collectFiles(std.testing.io, testing.allocator, root_path, .{});
     defer {
-        for (shallow) |entry| entry.deinit(testing.allocator);
-        testing.allocator.free(shallow);
+        for (visible) |entry| entry.deinit(testing.allocator);
+        testing.allocator.free(visible);
     }
 
-    try testing.expectEqual(@as(usize, 1), shallow.len);
-    try testing.expect(std.mem.endsWith(u8, shallow[0].path, "visible.txt"));
+    try testing.expectEqual(@as(usize, 2), visible.len);
 
     const with_hidden = try collectFiles(std.testing.io, testing.allocator, root_path, .{ .include_hidden = true });
     defer {
@@ -384,6 +382,37 @@ test "walk honors max depth and hidden filtering" {
     }
 
     try testing.expectEqual(@as(usize, 3), with_hidden.len);
+}
+
+test "walk counts files from each root and excludes entries beyond max depth" {
+    const testing = std.testing;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(testing.io, "a/b");
+    for ([_][]const u8{ "top.txt", "a/child.txt", "a/b/grandchild.txt" }) |path| {
+        try tmp.dir.writeFile(testing.io, .{ .sub_path = path, .data = "" });
+    }
+    const root_path = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(root_path);
+    for (0..4) |max_depth| {
+        const entries = try collectFiles(testing.io, testing.allocator, root_path, .{ .max_depth = max_depth });
+        defer {
+            for (entries) |entry| entry.deinit(testing.allocator);
+            testing.allocator.free(entries);
+        }
+        try testing.expectEqual(max_depth, entries.len);
+        for (entries) |entry| try testing.expect(entry.depth > 0 and entry.depth <= max_depth);
+    }
+    const explicit_path = try tmp.dir.realPathFileAlloc(testing.io, "a/b/grandchild.txt", testing.allocator);
+    defer testing.allocator.free(explicit_path);
+    const explicit = try collectFiles(testing.io, testing.allocator, explicit_path, .{ .max_depth = 0 });
+    defer {
+        for (explicit) |entry| entry.deinit(testing.allocator);
+        testing.allocator.free(explicit);
+    }
+    try testing.expectEqual(@as(usize, 1), explicit.len);
+    try testing.expectEqual(@as(usize, 0), explicit[0].depth);
+    try testing.expectEqualStrings(explicit_path, explicit[0].path);
 }
 
 test "walk follow mode avoids symlink directory cycles" {
