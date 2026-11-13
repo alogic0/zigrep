@@ -1,6 +1,6 @@
 # Stdin Help Clarity and Git Worktree `.git`-File Ignore Resolution (2026-11-13)
 
-Status: planned
+Status: implemented and qualified in 0.3.22.
 
 This plan covers two targeted improvements to `zigrep` discovered while working
 across multi-worktree Git repositories (`git worktree add ../repo-task ...`) and
@@ -92,3 +92,49 @@ VCS boundary rules say otherwise, and reading `info/exclude` from the resolved
   rerun ripgrep parity checks through `/home/oleg/bin/zigrep`, retire only this
   task's temporary build caches/fixtures, and record final commit SHA, version,
   and SHA-256 in this plan document.
+
+## Implementation and qualification
+
+- **Implicit stdin clarity and `/dev/null` fallback (`663ea9d`)**: `--help`,
+  `README.md`, and `docs/supported-syntax.md` now document that omitted `PATH`
+  reads piped or redirected stdin and falls back to `"."` when stdin is a
+  terminal or `/dev/null`, while explicit `"-"` forces reading stdin and
+  `"./-"` names a literal `"-"` file. `src/cli_entry.zig` checks readable stream
+  descriptor types (FIFO, regular file, socket) after `!isTty` so attached
+  `/dev/null` character devices fall back to `"."` like `rg`.
+- **Git worktree `.git`-file boundary and `info/exclude` resolution**:
+  `src/search_filtering.zig` stops parent `.gitignore` traversal at any
+  directory containing either a `.git/` directory or a `.git` regular file
+  (unless `--no-ignore-parent` already stopped at the searched root), bounded-reads
+  `.git` pointer files (`gitdir: <path>`, up to 8 KiB, relative to the worktree
+  root or absolute) and optional `<gitdir>/commondir`, and loads
+  `<common_git_dir>/info/exclude` (or `<gitdir>/info/exclude` when `commondir`
+  is absent) before `<repo_root>/.gitignore`. Malformed, missing, empty, or
+  oversized `.git` and `commondir` files remain safe boundaries without failing
+  searches or performing unbounded reads. `src/search/ignore.zig` and
+  `src/search/glob.zig` also keep leading-`/` anchored rules (`/*_root.log`,
+  `/anchored_exclude.txt`) anchored to the ignore file's base directory when
+  `match_ancestors` is false.
+- **Test and parity verification**:
+  - Debug `zig build check` and `ReleaseFast` `zig build check --release=fast`
+    each pass `25/25` steps and all `477/477` tests (`161` library + `247` CLI
+    unit + `62` CLI subprocess + `7` tool tests), up from `469` in `0.3.21`.
+  - The `ReleaseFast` `0.3.22` binary passes `33` direct stdout + exit-status
+    comparisons against `ripgrep 14.1.0` across piped/redirected/`/dev/null`
+    stdin, main repositories, `git worktree` checkouts (`info/exclude`, outer
+    parent `.gitignore` boundary, worktree `.gitignore` negation,
+    `--no-ignore-parent`, `--no-ignore-vcs`, `--ignore-file`, `-u`, `--files`,
+    explicit ignored file operands), malformed/empty/oversized `.git` files, and
+    missing-path exit status `2`, plus `3` cross-checks against
+    `git ls-files -co --exclude-standard` for relative `gitdir:` worktrees
+    searched from non-root working directories (where `ripgrep 14.1.0` resolves
+    relative `gitdir:` against process CWD).
+
+Local build commands use only this task's private caches:
+
+```sh
+export ZIG_GLOBAL_CACHE_DIR="$PWD/local-state/worktree-stdin-20261113/global-cache"
+/home/oleg/bin/zig build check --cache-dir local-state/worktree-stdin-20261113/local-cache --summary all
+/home/oleg/bin/zig build check --release=fast --cache-dir local-state/worktree-stdin-20261113/local-cache --summary all
+/home/oleg/bin/zig build --release=fast --cache-dir local-state/worktree-stdin-20261113/local-cache --summary all
+```

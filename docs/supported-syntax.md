@@ -485,14 +485,15 @@ File type note:
 Ignore-control note:
 
 - by default, `zigrep` applies the current small internal `.gitignore`-subset matcher
-- it loads `.gitignore` from the searched root and, unless disabled, parent directories too
+- it loads `.gitignore` from the searched root and, unless disabled, parent directories up to the enclosing Git repository or worktree boundary (`.git/` directory or `.git` pointer file)
+- at a Git repository or worktree boundary, `zigrep` also loads `info/exclude` from the resolved common Git directory (`commondir` when present inside `gitdir`, or `gitdir` / `.git` otherwise) before that root's `.gitignore`
 - directory-only rules prune matching child directories; an explicitly supplied
   search root remains searchable even when an ancestor rule excludes it
 - nested `.gitignore` discovery and the full gitignore grammar remain unsupported
 - `--ignore-file PATH` adds extra ignore rules from `PATH`
 - `--no-ignore` disables all ignore filtering
-- `--no-ignore-vcs` disables `.gitignore` loading but still allows explicit `--ignore-file` rules
-- `--no-ignore-parent` keeps the searched root's own `.gitignore` but skips parent `.gitignore` files
+- `--no-ignore-vcs` disables VCS ignore loading (`.gitignore` and `info/exclude`) but still allows explicit `--ignore-file` rules
+- `--no-ignore-parent` keeps the searched root's own VCS ignores but skips parent directories
 - `-u` is a shortcut for disabling ignore filtering
 - `-uu` disables ignore filtering and includes hidden files
 - `-uuu` disables ignore filtering, includes hidden files, and searches binary files

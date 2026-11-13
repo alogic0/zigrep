@@ -90,9 +90,12 @@ pub fn compile(allocator: std.mem.Allocator, contents: []const u8) !IgnoreMatche
 }
 
 fn matchesRule(rule: Rule, path: []const u8, match_ancestors: bool) bool {
-    if (rule.anchored) return globMatch(rule.pattern, path);
+    if (!match_ancestors) {
+        if (rule.anchored) return @import("glob.zig").matchesAnchoredPath(rule.pattern, path);
+        return @import("glob.zig").matchesPathPattern(rule.pattern, path, false);
+    }
 
-    if (!match_ancestors) return @import("glob.zig").matchesPathPattern(rule.pattern, path, false);
+    if (rule.anchored) return globMatch(rule.pattern, path);
 
     if (globMatch(rule.pattern, path)) return true;
 
@@ -169,4 +172,21 @@ test "ignore matcher supports anchored and segment rules" {
     try testing.expect(matcher.matches(.{ .path = "build/out.txt" }));
     try testing.expect(!matcher.matches(.{ .path = "src/build/out.txt" }));
     try testing.expect(matcher.matches(.{ .path = "web/node_modules/package.json" }));
+}
+
+test "ignore matcher keeps root-anchored rules at base directory when match_ancestors is false" {
+    const testing = std.testing;
+
+    const matcher = try compile(testing.allocator,
+        \\/root_only.txt
+        \\/*_root.log
+        \\anywhere.txt
+    );
+    defer matcher.deinit(testing.allocator);
+
+    try testing.expect(matcher.matches(.{ .path = "root_only.txt", .match_ancestors = false }));
+    try testing.expect(!matcher.matches(.{ .path = "sub/root_only.txt", .match_ancestors = false }));
+    try testing.expect(matcher.matches(.{ .path = "debug_root.log", .match_ancestors = false }));
+    try testing.expect(!matcher.matches(.{ .path = "sub/debug_root.log", .match_ancestors = false }));
+    try testing.expect(matcher.matches(.{ .path = "sub/anywhere.txt", .match_ancestors = false }));
 }

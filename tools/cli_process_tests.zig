@@ -13,6 +13,7 @@ test {
     _ = @import("max_count_context_tests.zig");
     _ = @import("max_columns_tests.zig");
     _ = @import("whole_line_tests.zig");
+    _ = @import("worktree_ignore_tests.zig");
 }
 
 test "built CLI reports its release version and exit statuses" {

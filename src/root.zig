@@ -44,4 +44,5 @@ test {
     _ = search.schedule;
     _ = search.types;
     _ = @import("search/literal_set.zig");
+    _ = @import("search_filtering.zig");
 }

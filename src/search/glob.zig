@@ -69,6 +69,10 @@ pub fn matchesPathPattern(pattern: []const u8, path: []const u8, case_insensitiv
     return globMatch(body, std.fs.path.basename(path), case_insensitive);
 }
 
+pub fn matchesAnchoredPath(pattern: []const u8, path: []const u8) bool {
+    return globMatch(pattern, path, false);
+}
+
 fn matchesParent(pattern: []const u8, path: []const u8, insensitive: bool) bool {
     var parent = std.fs.path.dirname(path);
     while (parent) |dir| {
