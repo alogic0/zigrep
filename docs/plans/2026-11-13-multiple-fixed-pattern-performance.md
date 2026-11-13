@@ -1,6 +1,7 @@
 # Multiple fixed-pattern searches are unexpectedly slow
 
-Status: reproduced with installed zigrep 0.3.16, source `ca2ea35`.
+Status: fixed and qualified in 0.3.17. Reproduced with installed zigrep 0.3.16,
+source `ca2ea35`.
 
 Storage investigation uses a list of literal compiler paths to find their
 references in checksum manifests. A single-threaded search of an 11,311,167-byte
@@ -51,3 +52,17 @@ and literal path patterns sharing prefixes for regression/benchmark coverage.
 This work is authorized by the user's standing instruction to file and delegate
 zigrep bugs found while using it for project cleanup. Scope is the zigrep repo;
 the sibling project's payloads and cleanup sources must not be changed.
+
+## Resolution
+
+The search layer builds an ordered literal automaton for proven literal-only
+alternatives. Shared prefixes and failure links avoid the general VM's repeated
+work while retaining original pattern priority and all reporting behavior.
+Unsupported combinations retain their existing matching paths.
+
+Debug and ReleaseFast checks each pass all 328 tests. The original workload
+now takes 0.02 seconds and matches old zigrep and ripgrep stdout, stderr, and
+exit status. See [the investigation record](../fixed-pattern-performance-20261113.md)
+for generated scaling results, regression coverage, and reproducible commands.
+Installation is coordinated with the parent collector; its verification and
+binary identity are retained in `local-state/fixed-pattern-performance/`.

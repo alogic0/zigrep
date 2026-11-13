@@ -46,4 +46,5 @@ test {
     _ = @import("cli_tail_tests.zig");
     _ = @import("cli_unicode_raw_byte_tests.zig");
     _ = @import("search_runner_tests.zig");
+    _ = @import("search_literal_tests.zig");
 }

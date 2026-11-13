@@ -36,4 +36,5 @@ test {
     std.testing.refAllDecls(@This());
     _ = search.report;
     _ = search.walk;
+    _ = @import("search/literal_set.zig");
 }

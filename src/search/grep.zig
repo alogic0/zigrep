@@ -3,6 +3,7 @@ const regex = @import("regex");
 const build_options = @import("build_options");
 const report_mod = @import("report.zig");
 const io = @import("io.zig");
+const LiteralSet = @import("literal_set.zig").LiteralSet;
 
 pub const SearchError = regex.ParseError || regex.Nfa.CompileError || regex.Vm.MatchError || error{
     UnsupportedCaseInsensitivePattern,
@@ -115,6 +116,7 @@ pub const Searcher = struct {
     engine: regex.Vm.MatchEngine,
     program: regex.Nfa.Program,
     byte_plan: ByteSearchPlan,
+    literal_set: ?LiteralSet,
     capture_names: []const ?[]const u8,
     requires_context: bool,
     multiline: bool,
@@ -167,33 +169,40 @@ pub const Searcher = struct {
             }
         }
 
+        var program = try regex.Nfa.compile(allocator, hir, .{
+            .multiline = options.multiline,
+            .multiline_dotall = options.multiline_dotall,
+            .simd_prefilter = build_options.simd_prefilter,
+        });
+        errdefer program.deinit(allocator);
+        const capture_names = try dupCaptureNames(allocator, hir.capture_names);
+        errdefer freeCaptureNames(allocator, capture_names);
+        // Case-folded patterns retain the VM's Unicode-aware semantics.
+        const byte_plan: ByteSearchPlan = if (fold_case or has_local_case_groups or has_scoped_line_modes)
+            .none
+        else
+            try extractByteSearchPlan(allocator, hir);
+        errdefer byte_plan.deinit(allocator);
+
         return .{
             .allocator = allocator,
             .multiline = options.multiline,
             .engine = regex.Vm.MatchEngine.init(allocator),
-            .program = try regex.Nfa.compile(allocator, hir, .{
-                .multiline = options.multiline,
-                .multiline_dotall = options.multiline_dotall,
-                .simd_prefilter = build_options.simd_prefilter,
-            }),
-            .capture_names = try dupCaptureNames(allocator, hir.capture_names),
+            .program = program,
+            .capture_names = capture_names,
             .requires_context = for (hir.nodes) |node| {
                 switch (node) {
                     .anchor_start, .anchor_end, .word_boundary, .not_word_boundary, .word_boundary_start_half, .word_boundary_end_half => break true,
                     else => {},
                 }
             } else false,
-            // Case-folded patterns stay on the general VM path until planner
-            // equivalence is proven for folded classes and Unicode-aware case
-            // semantics.
-            .byte_plan = if (fold_case or has_local_case_groups or has_scoped_line_modes)
-                .none
-            else
-                try extractByteSearchPlan(allocator, hir),
+            .byte_plan = byte_plan,
+            .literal_set = if (program.capture_count == 0) try extractLiteralSet(allocator, byte_plan) else null,
         };
     }
 
     pub fn deinit(self: *Searcher) void {
+        if (self.literal_set) |*set| set.deinit(self.allocator);
         self.byte_plan.deinit(self.allocator);
         freeCaptureNames(self.allocator, self.capture_names);
         self.program.deinit(self.allocator);
@@ -204,6 +213,7 @@ pub const Searcher = struct {
     }
 
     pub fn reportFirstMatch(self: *Searcher, path: []const u8, haystack: []const u8) SearchError!?MatchReport {
+        if (self.literal_set != null) return self.reportFirstByteMatch(path, haystack);
         const found = self.engine.firstMatch(self.program, haystack) catch |err| switch (err) {
             error.InvalidUtf8 => try self.firstByteMatch(haystack),
             else => return err,
@@ -321,6 +331,7 @@ pub const Searcher = struct {
     };
 
     pub fn firstByteMatch(self: *Searcher, haystack: []const u8) regex.Vm.MatchError!?regex.Vm.Match {
+        if (self.literal_set) |*set| return try self.literalMatch(set.find(haystack, 0) orelse return null);
         if (self.byte_plan == .none or bytePlanNeedsGeneralVm(self.byte_plan)) {
             return self.engine.firstMatchBytes(self.program, haystack);
         }
@@ -384,6 +395,10 @@ pub const Searcher = struct {
     fn firstMatchFrom(self: *Searcher, haystack: []const u8, offset: usize) SearchError!?FirstMatchResult {
         if (offset > haystack.len) return null;
 
+        if (self.literal_set) |*set| {
+            return .{ .match = try self.literalMatch(set.find(haystack, offset) orelse return null) };
+        }
+
         // A complete, case-sensitive literal needs no VM transitions or UTF-8
         // classification. The already-proven byte plan excludes captures,
         // anchors, case folding and every non-literal operator here.
@@ -394,10 +409,7 @@ pub const Searcher = struct {
                 if (term.min == 1 and term.max == 1 and term.atom == .literal and term.atom.literal.len != 0) {
                     const literal = term.atom.literal;
                     const start = std.mem.indexOfPos(u8, haystack, offset, literal) orelse return null;
-                    return .{ .match = .{
-                        .span = .{ .start = start, .end = start + literal.len },
-                        .groups = try self.allocator.alloc(regex.Vm.Capture, 0),
-                    } };
+                    return .{ .match = try self.literalMatch(.{ .start = start, .end = start + literal.len }) };
                 }
             }
         }
@@ -419,7 +431,47 @@ pub const Searcher = struct {
         for (adjusted.groups) |*group| addOffsetToCapture(group, base);
         return .{ .match = adjusted };
     }
+
+    fn literalMatch(self: *Searcher, span: Span) std.mem.Allocator.Error!regex.Vm.Match {
+        return .{
+            .span = .{ .start = span.start, .end = span.end },
+            .groups = try self.allocator.alloc(regex.Vm.Capture, 0),
+        };
+    }
 };
+
+fn extractLiteralSet(allocator: std.mem.Allocator, plan: ByteSearchPlan) !?LiteralSet {
+    var literals: std.ArrayList([]const u8) = .empty;
+    defer literals.deinit(allocator);
+    switch (plan) {
+        .none => return null,
+        .single => |pattern| if (!try appendLiteralAlternatives(allocator, &literals, pattern)) return null,
+        .alternation => |patterns| for (patterns) |pattern| {
+            if (!try appendLiteralAlternatives(allocator, &literals, pattern)) return null;
+        },
+    }
+    // Keep the existing indexOfPos shortcut for a single nonempty literal.
+    if (literals.items.len < 2) return null;
+    return try LiteralSet.init(allocator, literals.items);
+}
+
+fn appendLiteralAlternatives(allocator: std.mem.Allocator, literals: *std.ArrayList([]const u8), pattern: BytePattern) std.mem.Allocator.Error!bool {
+    if (pattern.mode != .contains or pattern.terms.len > 1) return false;
+    if (pattern.terms.len == 0) {
+        try literals.append(allocator, "");
+        return true;
+    }
+    const term = pattern.terms[0];
+    if (term.min != 1 or term.max != 1) return false;
+    switch (term.atom) {
+        .literal => |bytes| try literals.append(allocator, bytes),
+        .alternation => |patterns| for (patterns) |branch| {
+            if (!try appendLiteralAlternatives(allocator, literals, branch)) return false;
+        },
+        else => return false,
+    }
+    return true;
+}
 
 fn escapeRegexLiteralAlloc(allocator: std.mem.Allocator, pattern: []const u8) ![]u8 {
     var escaped: std.ArrayList(u8) = .empty;
