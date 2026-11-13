@@ -1,6 +1,6 @@
 # Stdin Help Clarity and Git Worktree `.git`-File Ignore Resolution (2026-11-13)
 
-Status: implemented and qualified in 0.3.22.
+Status: implemented, qualified and installed in 0.3.22.
 
 This plan covers two targeted improvements to `zigrep` discovered while working
 across multi-worktree Git repositories (`git worktree add ../repo-task ...`) and
@@ -138,3 +138,29 @@ export ZIG_GLOBAL_CACHE_DIR="$PWD/local-state/worktree-stdin-20261113/global-cac
 /home/oleg/bin/zig build check --release=fast --cache-dir local-state/worktree-stdin-20261113/local-cache --summary all
 /home/oleg/bin/zig build --release=fast --cache-dir local-state/worktree-stdin-20261113/local-cache --summary all
 ```
+
+Build logs, the parity harness/results, and the retirement accounting record are
+retained under `local-state/worktree-stdin-20261113/` (outside Git).
+
+## Installation and retirement
+
+The `ReleaseFast` binary built from implementation commits
+`663ea9ddb73a5693c1ef959c5c801f4fc413f8f2` (stdin clarity and `/dev/null`
+fallback) and `1e4d1097a49d6d11129499fd96f7338f0fe9a7bc` (Git worktree `.git`
+pointer-file ignores and `0.3.22` release) was installed atomically to
+`/home/oleg/bin/zigrep` with mode `0755`. The installed executable reports
+`zigrep 0.3.22` and has SHA-256
+`a3407754da81fc6ae7302c060966d787741141c35b2350c794ff6a28654e6992`, matching
+`zig-out/bin/zigrep` byte-for-byte.
+
+All `33` `ripgrep 14.1.0` parity cases and `3` `git ls-files` relative-`gitdir`
+worktree cross-checks were repeated through `/home/oleg/bin/zigrep` and passed
+with identical output and exit codes.
+
+After post-install verification, only this task's temporary build caches and
+generated parity fixtures (`local-state/worktree-stdin-20261113/{global-cache,local-cache,fixtures}`)
+were retired. Hashed `zig-file-audit` inventories verified zero file hardlinks
+in the task directory (`11` files, `11` unique inodes), reducing allocated bytes
+from `730,374,144` to `57,344` (**730,316,800 allocated bytes reclaimed**) while
+preserving all pre-existing `local-state/*` directories, source, `zig-out/bin/zigrep`,
+`/home/oleg/bin/zigrep`, and concise qualification records (`local-state/worktree-stdin-20261113/record.json`).
