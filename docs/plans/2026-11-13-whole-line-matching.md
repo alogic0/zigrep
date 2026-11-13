@@ -1,6 +1,6 @@
 # Whole-line matching for exact path checks
 
-Status: implemented and qualified in 0.3.21; installation verification follows.
+Status: implemented, qualified and installed in 0.3.21.
 
 Installed zigrep 0.3.20 rejects `-x` with `UnknownFlag` and exit status 2.
 The error status is correct; the missing capability is literal whole-line
@@ -84,3 +84,26 @@ zig build --release=fast --cache-dir local-state/whole-line-20261113/local-cache
 
 Build logs, the parity harness/results and original-workload checks are retained
 under `local-state/whole-line-20261113/`. These local records are outside Git.
+
+## Installation and retirement
+
+The ReleaseFast binary built from implementation commit
+`3a7e6e32c168133658e49df12b045246cff9a94f` was installed atomically as
+`~/bin/zigrep`, with mode 0755. The installed executable reports `zigrep 0.3.21`
+and has SHA-256
+`a18f3b49cd8744fa348575b316d5989b70b887aec34b98ea28a3cd86b30883b8`.
+Its bytes match `zig-out/bin/zigrep`.
+
+All 33 parity cases were repeated through the installed path. The original
+synthetic example now prints only `n/tmp/example`, returns 0, and returns 1
+when only the suffixed path exists. The installed original-workload rerun
+again returns 1 for all three queried paths, with zero exact Bash matches.
+
+After qualification, the task's private local/global caches, generated parity
+fixtures, synthetic input and copied 0.3.20 executable were retired. Hashed
+`zig-file-audit` inventories verified the retained state and found no file
+hardlinks in the task directory. Allocated bytes fell from 734,019,584 to 73,728:
+**733,945,856 allocated bytes reclaimed**. Existing local state, source,
+the installed/build binary and concise qualification evidence were preserved.
+The accounting record is
+`local-state/whole-line-retirement-20261113/record.json` (outside Git).
