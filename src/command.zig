@@ -73,6 +73,7 @@ pub const TraversalOptions = struct {
 pub const MatchOptions = struct {
     pattern: []const u8,
     fixed_strings: bool,
+    line_regexp: bool = false,
     invert_match: bool,
     binary_mode: BinaryMode,
     case_mode: search.grep.CaseMode,
@@ -137,6 +138,7 @@ pub const CliOptions = struct {
     line_number_flag_seen: bool = false,
     column_number_flag_seen: bool = false,
     fixed_strings: bool = false,
+    line_regexp: bool = false,
     list_files: bool = false,
     sort_mode: SortMode = .none,
     sort_reverse: bool = false,
@@ -177,6 +179,7 @@ pub const CliOptions = struct {
         return .{
             .pattern = self.pattern,
             .fixed_strings = self.fixed_strings,
+            .line_regexp = self.line_regexp,
             .invert_match = self.invert_match,
             .binary_mode = self.binary_mode,
             .case_mode = self.case_mode,

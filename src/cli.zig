@@ -118,6 +118,7 @@ pub fn writeUsage(writer: *std.Io.Writer, argv0: []const u8) !void {
         \\  -i, --ignore-case     search case-insensitively
         \\  -S, --smart-case      use ignore-case unless the pattern has uppercase letters
         \\  -F, --fixed-strings   treat the pattern as a literal string
+        \\  -x, --line-regexp     require matches to span whole lines
         \\  -e, --regexp PATTERN  provide the search pattern explicitly
         \\  -f, --file PATH       read patterns, one per line; use - for stdin
         \\  -r, --replace TEXT    print matches with each matched span replaced by TEXT

@@ -53,7 +53,7 @@ command runner currently require a native Linux host.
 zig build test-cli                     # exercise the compiled CLI
 zig build test-tools                   # test tools in disposable workspaces
 zig build version -- get               # check the application release version
-zig build version -- set 0.3.20         # choose and synchronize a new release
+zig build version -- set 0.3.21         # choose and synchronize a new release
 zig build source-audit                 # source metrics and import graph summary
 zig build source-audit -- --json       # machine-readable audit
 zig build run-checked -- smoke -- zig build bench-smoke
@@ -78,6 +78,7 @@ zig build run -- needle src
 zig build run -- --text --no-filename needle .
 zig build run -- -j 4 --max-depth 2 needle src docs
 zig build run -- --max-columns 200 --max-columns-preview needle src
+zig build run -- -Fqx 'n/tmp/helper' open-files.txt
 ```
 
 Run the built binary directly:

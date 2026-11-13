@@ -241,6 +241,31 @@ pub fn main() !void {
 }
 ```
 
+## Whole-Line Search
+
+The search layer exposes the CLI's whole-line behavior through
+`zigrep.search.grep.SearchOptions.line_regexp`:
+
+```zig
+var searcher = try zigrep.search.grep.Searcher.init(allocator, "n/tmp/helper", .{
+    .fixed_strings = true,
+    .line_regexp = true,
+});
+defer searcher.deinit();
+
+if (try searcher.reportFirstMatch("open-files", "n/tmp/helper.older\nn/tmp/helper\n")) |report| {
+    defer report.deinit(allocator);
+    // report.line_number == 2; the first line is only a prefix match.
+}
+```
+
+The option defaults to false. It constrains the complete regex expression
+without adding capture groups, so shorter alternatives can fall through to a
+longer whole-line alternative and capture indexes/names stay unchanged. LF
+delimits lines; CR remains part of a CRLF line. Set `.multiline = true` when
+the pattern may span multiple complete lines. App callers can also set
+`.line_regexp = true` on `command.CliOptions` or `command.MatchOptions`.
+
 ## Multiline Compilation
 
 If your pattern can match across newlines, pass multiline options to

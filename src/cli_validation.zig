@@ -92,6 +92,7 @@ fn finalizeRunParse(
         .line_number_flag_seen = state.line_number_flag_seen,
         .column_number_flag_seen = state.column_number_flag_seen,
         .fixed_strings = if (owned_pattern_files.len != 0) state.fixed_strings else pattern_info.fixed_strings,
+        .line_regexp = state.line_regexp,
         .list_files = state.list_files,
         .sort_mode = state.sort_mode,
         .sort_reverse = state.sort_reverse,
@@ -122,7 +123,7 @@ fn validateRunState(
     buffers: *const ParseBuffers,
 ) CliError!void {
     if (state.list_files) {
-        if (state.positional_pattern != null or buffers.explicit_patterns.items.len != 0 or buffers.pattern_files.items.len != 0 or state.fixed_strings or state.invert_match or state.search_compressed or
+        if (state.positional_pattern != null or buffers.explicit_patterns.items.len != 0 or buffers.pattern_files.items.len != 0 or state.fixed_strings or state.line_regexp or state.invert_match or state.search_compressed or
             state.preprocessor != null or state.multiline or state.multiline_dotall or
             state.max_count != null or state.context_before != 0 or state.context_after != 0 or
             state.output_format != .text or state.report_mode != .lines or

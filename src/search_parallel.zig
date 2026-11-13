@@ -78,6 +78,7 @@ pub fn searchEntriesParallel(
             var searcher = zigrep.search.grep.Searcher.init(std.heap.smp_allocator, self.matcher.pattern, .{
                 .case_mode = self.matcher.case_mode,
                 .fixed_strings = self.matcher.fixed_strings,
+                .line_regexp = self.matcher.line_regexp,
                 .multiline = self.matcher.multiline,
                 .multiline_dotall = self.matcher.multiline_dotall,
             }) catch |err| {

@@ -228,6 +228,7 @@ The current CLI supports:
 - Symlink following with `--follow`
 - Case-insensitive search with `-i` / `--ignore-case` and `-S` / `--smart-case`
 - Literal search with `-F` / `--fixed-strings`
+- Whole-line matching with `-x` / `--line-regexp`
 - Explicit pattern passing with repeated `-e` / `--regexp`
 - Pattern files with repeated `-f` / `--file` (one pattern per line, `-` for stdin)
 - Case-sensitive path glob filtering with repeated `-g` / `--glob`
@@ -286,15 +287,35 @@ never truncated.
 Code-search note:
 
 - `-F` or `--fixed-strings` treats the pattern literally instead of as regex syntax
+- `-x` or `--line-regexp` requires a match to span an entire line; with `-F`,
+  the line must equal one of the literal patterns
 - `-e PATTERN` or `--regexp PATTERN` provides the pattern explicitly and is the intended way to search for patterns beginning with `-`
 - repeated `-e` flags are allowed and currently compose as one OR-style search
 - repeated `-e` also composes with `-F`; each explicit fixed string is escaped independently before search
 - `-f` combines with `-e` and `-F`; CRLF and an unterminated final pattern are accepted
-- an empty pattern file matches nothing, while a blank pattern line matches every input line
+- an empty pattern file matches nothing, while a blank pattern line matches
+  every input line (only empty lines with `-x`)
 - `^` and `$` refer to line boundaries by default; scoped `(?-m:...)` keeps absolute-anchor semantics
 - `--files` lists candidate files after traversal, ignore filtering, glob filtering, hidden-file policy, symlink policy, and type filtering
 - unsorted file listings stream results during traversal and return `1` when no
   files qualify; a closed output pipe (for example, after `head`) ends quietly
+
+`--line-regexp` note:
+
+- the whole expression is constrained, including every alternative supplied
+  through `-e` and `-f`; `-x 'foo|foobar'` matches the complete line `foobar`
+- literal paths need no regex escaping with `-Fx`; prefixes and suffixes do
+  not count as matches
+- the line terminator is LF; a preceding CR is part of the line, so `-x foo`
+  does not match `foo\r\n` unless the pattern also includes the CR
+- an unterminated final line is eligible; empty input and a final LF do not
+  create extra lines in normal line-oriented output
+- case folding, captures, replacement, inversion, quiet output, counts,
+  context and `--max-count` retain their existing behavior
+- with `-U`, matches may span multiple complete lines; they must begin at a
+  line start and end at a line end, and use the existing multiline report format
+- `-qFx` returns 0 for an exact match, 1 for absence, and 2 for errors;
+  callers must distinguish absence from errors
 
 `--files` note:
 
@@ -302,7 +323,7 @@ Code-search note:
 - normal traversal and filtering flags still apply, including `--hidden`, `-u` / `-uu` / `-uuu`, `-g`, `-t`, and `-T`
 - `--null` applies to `--files`
 - `--stats` is a no-op with `--files`
-- match-oriented flags such as explicit patterns, `-F`, `-v`, `-l`, `-L`, context flags, JSON output, heading output, and line/column toggles are rejected in `--files` mode
+- match-oriented flags such as explicit patterns, `-F`, `-x`, `-v`, `-l`, `-L`, context flags, JSON output, heading output, and line/column toggles are rejected in `--files` mode
 
 `--replace` note:
 

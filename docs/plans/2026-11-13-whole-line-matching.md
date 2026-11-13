@@ -1,6 +1,6 @@
 # Whole-line matching for exact path checks
 
-Status: requested from the z_llvm storage review.
+Status: implemented and qualified in 0.3.21; installation verification follows.
 
 Installed zigrep 0.3.20 rejects `-x` with `UnknownFlag` and exit status 2.
 The error status is correct; the missing capability is literal whole-line
@@ -45,3 +45,42 @@ The original local workload is retained, outside Git, at
 Its three checked paths are the operational `clean-storage` helper and the
 `clean-storage` / `clean-storage.qualified` files under `generated-review/`.
 Do not commit this machine-specific lsof listing or change z_llvm artifacts.
+
+## Implementation and qualification
+
+The CLI accepts short, combined and long forms of the flag and forwards it to
+the library's `SearchOptions.line_regexp` in stdin, sequential and parallel
+searches. After parsing, line-start and line-end nodes constrain the complete
+expression. This preserves capture numbering, isolates the outer boundaries
+from local flags, and lets a shorter alternative fail its end boundary before
+trying a longer alternative. Fixed patterns are escaped before this step.
+
+Debug and ReleaseFast `zig build check` each pass all 469 tests, including two
+new library tests and five subprocess tests. Coverage includes malformed
+patterns and missing inputs returning 2, plus repeated patterns, captures,
+empty patterns/input, CRLF, an unterminated final line, Unicode case folding,
+inversion, counts, context, max-count and parallel named-file execution.
+
+The qualified ReleaseFast binary also passes 33 comparisons with ripgrep
+15.2.0: stdout and exit status agree, including `-x 'foo|foobar'` and
+`-Fx -e foo -e foobar` on `foobar`. The buffered-read comparison uses ripgrep's
+equivalent `--no-mmap` flag. Explicit CR matching is compared through counts
+because zigrep's established text output escapes control bytes. Multiline
+matching is compared without line numbers because zigrep uses one prefix per
+display block; existing unsupported option combinations remain unchanged.
+
+The original lsof listing contains 1,197,312 bytes. All three exact queries
+return 1, agreeing with ripgrep and independent Bash whole-line equality:
+zero matching open paths. No listing contents are included in Git.
+
+Local build commands use only this task's private caches:
+
+```sh
+export ZIG_GLOBAL_CACHE_DIR="$PWD/local-state/whole-line-20261113/global-cache"
+zig build check --cache-dir local-state/whole-line-20261113/local-cache --summary all
+zig build check --release=fast --cache-dir local-state/whole-line-20261113/local-cache --summary all
+zig build --release=fast --cache-dir local-state/whole-line-20261113/local-cache --summary all
+```
+
+Build logs, the parity harness/results and original-workload checks are retained
+under `local-state/whole-line-20261113/`. These local records are outside Git.

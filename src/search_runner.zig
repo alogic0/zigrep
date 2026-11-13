@@ -181,6 +181,7 @@ fn searchStdin(io: std.Io, allocator: std.mem.Allocator, stdout: *std.Io.Writer,
     var searcher = try zigrep.search.grep.Searcher.init(allocator, matcher.pattern, .{
         .case_mode = matcher.case_mode,
         .fixed_strings = matcher.fixed_strings,
+        .line_regexp = matcher.line_regexp,
         .multiline = matcher.multiline,
         .multiline_dotall = matcher.multiline_dotall,
     });
@@ -275,6 +276,7 @@ pub fn searchEntriesSequential(
     var searcher = try zigrep.search.grep.Searcher.init(allocator, matcher.pattern, .{
         .case_mode = matcher.case_mode,
         .fixed_strings = matcher.fixed_strings,
+        .line_regexp = matcher.line_regexp,
         .multiline = matcher.multiline,
         .multiline_dotall = matcher.multiline_dotall,
     });

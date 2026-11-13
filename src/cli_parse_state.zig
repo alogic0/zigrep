@@ -44,6 +44,7 @@ pub const ParseState = struct {
     quiet: bool = false,
     filename_flag_seen: bool = false,
     fixed_strings: bool = false,
+    line_regexp: bool = false,
     list_files: bool = false,
     sort_mode: SortMode = .none,
     sort_reverse: bool = false,

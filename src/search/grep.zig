@@ -19,6 +19,7 @@ pub const CaseMode = enum {
 pub const SearchOptions = struct {
     case_mode: CaseMode = .sensitive,
     fixed_strings: bool = false,
+    line_regexp: bool = false,
     // Phase 1 multiline plumbing: these flags define the intended engine
     // surface, even though multiline execution is not wired yet.
     multiline: bool = false,
@@ -141,8 +142,17 @@ pub const Searcher = struct {
             break :blk owned_compile_pattern orelse pattern;
         };
 
-        var hir = try regex.compile(allocator, compile_pattern, .{});
+        // Parse the user's pattern as a complete expression: wrapping source
+        // text could accidentally balance a malformed pattern's parentheses.
+        const whole_line_pattern = if (options.line_regexp)
+            try std.fmt.allocPrint(allocator, "(?m){s}", .{compile_pattern})
+        else
+            null;
+        defer if (whole_line_pattern) |owned| allocator.free(owned);
+
+        var hir = try regex.compile(allocator, whole_line_pattern orelse compile_pattern, .{});
         defer hir.deinit(allocator);
+        if (options.line_regexp) try constrainWholeLines(allocator, &hir);
 
         const fold_case = shouldFoldCase(pattern, options.case_mode);
         const has_local_case_groups = hirHasCaseFoldGroups(hir.nodes, hir.root);
@@ -488,6 +498,66 @@ fn escapeRegexLiteralAlloc(allocator: std.mem.Allocator, pattern: []const u8) ![
     }
 
     return escaped.toOwnedSlice(allocator);
+}
+
+fn constrainWholeLines(allocator: std.mem.Allocator, hir: *regex.Hir) !void {
+    // Constrain the entire alternative before matching, so a shorter branch
+    // can fail its end anchor and allow a later whole-line branch. Outer
+    // anchors are independent of the pattern's local flags and captures.
+    const first = hir.nodes.len;
+    if (first > std.math.maxInt(u32) - 3) return error.ProgramTooLarge;
+    const children = try allocator.dupe(regex.hir.NodeId, &.{
+        @fromBackingInt(@intCast(first)), hir.root, @fromBackingInt(@intCast(first + 1)),
+    });
+    errdefer allocator.free(children);
+    hir.nodes = try allocator.realloc(hir.nodes, first + 3);
+    hir.nodes[first] = .{ .anchor_start = .{ .multiline = true } };
+    hir.nodes[first + 1] = .{ .anchor_end = .{ .multiline = true } };
+    hir.nodes[first + 2] = .{ .concat = children };
+    hir.root = @fromBackingInt(@intCast(first + 2));
+    // The original literals remain necessary prefilters, but no longer prove
+    // a complete match without checking the added boundaries.
+    hir.prefix.exact = false;
+    hir.fast_path = .none;
+}
+
+test "whole-line option constrains literal alternatives and preserves capture numbering" {
+    const allocator = std.testing.allocator;
+    var literal = try Searcher.init(allocator, "a|b", .{ .fixed_strings = true, .line_regexp = true });
+    defer literal.deinit();
+    const report = (try literal.reportFirstMatch("input", "xa|b\na|b\na|bx\n")).?;
+    defer report.deinit(allocator);
+    try std.testing.expectEqual(Span{ .start = 5, .end = 8 }, report.match_span);
+
+    var alternatives = try Searcher.init(allocator, "(?P<word>a|ab)", .{ .line_regexp = true });
+    defer alternatives.deinit();
+    const found = (try alternatives.firstByteMatch("\xffab\nab\n")).?;
+    defer found.deinit(allocator);
+    try std.testing.expectEqual(regex.Vm.Capture{ .start = 4, .end = 6 }, found.span);
+    try std.testing.expectEqual(@as(usize, 1), found.groups.len);
+    try std.testing.expectEqual(found.span, found.groups[0]);
+    try std.testing.expectEqualStrings("word", alternatives.captureNames()[0].?);
+}
+
+test "whole-line option respects scoped flags Unicode folding and multiline matches" {
+    const allocator = std.testing.allocator;
+    var folded = try Searcher.init(allocator, "é", .{ .line_regexp = true, .case_mode = .insensitive });
+    defer folded.deinit();
+    const report = (try folded.reportFirstMatch("input", "xé\nÉ\n")).?;
+    defer report.deinit(allocator);
+    try std.testing.expectEqual(Span{ .start = 4, .end = 6 }, report.match_span);
+
+    var local_flags = try Searcher.init(allocator, "a(?-m)", .{ .line_regexp = true });
+    defer local_flags.deinit();
+    const local_report = (try local_flags.reportFirstMatch("input", "xa\na\nax\n")).?;
+    defer local_report.deinit(allocator);
+    try std.testing.expectEqual(Span{ .start = 3, .end = 4 }, local_report.match_span);
+
+    var multiline = try Searcher.init(allocator, "a\nb", .{ .line_regexp = true, .multiline = true });
+    defer multiline.deinit();
+    const multiple = (try multiline.reportFirstMatch("input", "xa\nb\na\nb\n")).?;
+    defer multiple.deinit(allocator);
+    try std.testing.expectEqual(Span{ .start = 5, .end = 8 }, multiple.match_span);
 }
 
 fn dupCaptureNames(allocator: std.mem.Allocator, input: []const ?[]const u8) ![]const ?[]const u8 {

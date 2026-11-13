@@ -146,6 +146,10 @@ pub fn handleScalarFlag(state: *ParseState, arg: []const u8) ScalarFlagResult {
         state.fixed_strings = true;
         return .handled;
     }
+    if (std.mem.eql(u8, arg, "-x") or std.mem.eql(u8, arg, "--line-regexp")) {
+        state.line_regexp = true;
+        return .handled;
+    }
     if (std.mem.eql(u8, arg, "-S") or std.mem.eql(u8, arg, "--smart-case")) {
         state.case_mode = .smart;
         return .handled;
