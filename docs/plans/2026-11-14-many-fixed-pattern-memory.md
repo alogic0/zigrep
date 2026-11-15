@@ -1,7 +1,6 @@
 # Excessive compilation memory for many fixed patterns
 
-Status: fixed and qualified in 0.3.23. Installation waits for the storage-cleanup
-owner to release the installed binary.
+Status: fixed, qualified and installed in 0.3.23.
 
 The storage audit invoked installed zigrep 0.3.22 from the sibling z_llvm
 checkout with 69,267 literal paths (9,487,723 bytes):
@@ -116,14 +115,14 @@ zig build check --release=fast --cache-dir local-state/many-fixed-20261114/local
 zig build --release=fast --cache-dir local-state/many-fixed-20261114/local-cache --summary all
 ```
 
-The qualified executable is preserved separately as
+The qualified executable was preserved separately as
 `local-state/many-fixed-20261114/zigrep-0.3.23`, SHA-256
 `8602103292a9f1c9a7146716b5650b509a3f9c6bfbea171aa406d298f824dbb4`.
-The installed executable remains 0.3.22, SHA-256
+Until installation was authorized, the installed executable remained 0.3.22, SHA-256
 `a3407754da81fc6ae7302c060966d787741141c35b2350c794ff6a28654e6992`.
-Build logs, comparisons, hashes and workload outputs are retained beside the
-candidate, outside Git. Installation and its original-workload rerun remain
-pending explicit coordination with the cleanup owner.
+Build logs, comparisons, hashes and workload outputs are retained outside Git.
+Installation and its original-workload rerun were completed after explicit
+coordination with the cleanup owner, as recorded below.
 
 Implementation commit: `23b77c1bbd618b700ed7ba8dd4056fe786d39765`.
 
@@ -134,7 +133,35 @@ retired after qualification. Hashed `zig-file-audit` inventories verified both
 states and found no file hardlinks in the task root. Allocated bytes fell from
 487,837,696 to 13,758,464: **474,079,232 allocated bytes reclaimed**.
 
-The retained state includes the baseline 0.3.22 and qualified 0.3.23 executables
-for installation coordination, source and concise qualification records.
-Preexisting local state and the installed binary remain unchanged. The local
+This first retirement retained the baseline 0.3.22 and qualified 0.3.23
+executables for installation coordination, source and qualification records.
+Preexisting local state and the installed binary remained unchanged. The local
 accounting record is `local-state/many-fixed-retirement-20261114/record.json`.
+
+## Installation and final retirement
+
+After the main collector became idle, the qualified ReleaseFast candidate was
+installed atomically into `~/bin/zigrep` with mode 0755. Installation and the
+original-workload verification held an exclusive `flock` on the existing
+`../z_llvm/local-state/storage-cleanup/cleanup.lock`; the lock was released
+after verification. No z_llvm source, evidence or payload files were changed.
+
+The installed executable reports `zigrep 0.3.23`, matches the build bytes, and
+has SHA-256
+`8602103292a9f1c9a7146716b5650b509a3f9c6bfbea171aa406d298f824dbb4`.
+Its original 69,267-pattern query completes in 0.49 s at 119,072 KiB peak RSS,
+returns 0, and selects the same 54 files as a fresh ripgrep run (0.46 s,
+104,928 KiB). Sorted output also matches the pre-install qualification result;
+the original pattern list's hash is unchanged. Both reruns used the existing
+768 MiB virtual-memory and 20-second limits.
+
+The copied baseline and candidate executables were then retired, preserving
+the installed/build executable and qualification evidence. Verified hashed
+inventories show another **13,611,008 allocated bytes reclaimed**, from
+13,758,464 to 147,456 allocated bytes in the task root. Total task reclamation
+is **487,690,240 allocated bytes**. Preexisting local state remains intact.
+
+The installation, lock, workload and final retirement receipts are retained in
+`local-state/many-fixed-installation-20261114/record.json` and adjacent logs,
+outside Git. The earlier qualification and retirement receipts remain as
+historical records of the installation hold.
