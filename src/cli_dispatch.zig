@@ -49,15 +49,16 @@ pub fn executeParsedCommand(
         .run => |opts| blk: {
             if (opts.list_files) break :blk runner.runFileList(io, allocator, stdout, stderr, opts);
             const resolved_pattern = if (opts.pattern_files.len != 0) try pattern_files.resolve(io, allocator, opts, stdin_bytes) else null;
-            defer if (resolved_pattern) |pattern| allocator.free(pattern);
+            defer if (resolved_pattern) |resolved| resolved.deinit(allocator);
             var effective = opts;
-            if (resolved_pattern) |pattern| {
-                effective.pattern = pattern;
+            if (resolved_pattern) |resolved| {
+                effective.pattern = resolved.pattern;
+                effective.literal_patterns = resolved.literals;
                 effective.fixed_strings = false;
             }
             // Search-tool anchors apply to lines by default, independently of
             // whether matching across newline bytes is enabled with -U.
-            const line_pattern = if (!effective.fixed_strings)
+            const line_pattern = if (!effective.fixed_strings and effective.literal_patterns == null)
                 try std.fmt.allocPrint(allocator, "(?m:{s})", .{effective.pattern})
             else
                 null;

@@ -241,6 +241,34 @@ pub fn main() !void {
 }
 ```
 
+## Multiple Fixed Patterns
+
+Use `Searcher.initLiteralPatterns` to compile many ordered literal alternatives
+without creating a regex string or per-character regex syntax trees:
+
+```zig
+var searcher = try zigrep.search.grep.Searcher.initLiteralPatterns(allocator, &.{
+    "build/first/compiler.o",
+    "build/second/compiler.o",
+}, .{});
+defer searcher.deinit();
+```
+
+The matcher owns its compiled data; the input slices only need to remain valid
+during initialization. It selects the earliest matching position, then the
+first listed alternative at that position. An empty list matches nothing;
+an empty literal can match an empty span. The normal line/match iterators keep
+their existing empty-match and line-terminator rules. `.line_regexp = true`
+requires a complete line, including when a shorter alternative is listed first.
+
+Case-sensitive fixed strings use the literal trie directly. Case-insensitive
+and folding smart-case searches retain the Unicode regex implementation.
+`Searcher.init(..., .{ .fixed_strings = true })` uses the same path for a
+single literal. Compiled programs/tries are read-only during search; concurrent
+callers must use a thread-safe allocator and keep the searcher alive until all
+calls finish. Internal regex program storage is optional for literal matchers;
+use the public matching methods instead of assuming every searcher has an NFA.
+
 ## Whole-Line Search
 
 The search layer exposes the CLI's whole-line behavior through

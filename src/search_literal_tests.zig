@@ -18,7 +18,7 @@ test "literal alternatives preserve the VM's ordered spans at every offset" {
         for ([_][]const u8{ "", "ababa\n", "zabcx\n", "éab\n", "xabcd" }) |input| {
             for (0..input.len + 1) |offset| {
                 if (offset < input.len and input[offset] & 0xc0 == 0x80) continue;
-                const expected = try searcher.engine.firstMatchFrom(searcher.program, input, offset);
+                const expected = try searcher.engine.firstMatchFrom(searcher.program.?, input, offset);
                 defer if (expected) |match| match.deinit(std.testing.allocator);
                 const expected_span: ?grep.Span = if (expected) |match| .{ .start = match.span.start.?, .end = match.span.end.? } else null;
                 try std.testing.expectEqual(expected_span, searcher.literal_set.?.find(input, offset));

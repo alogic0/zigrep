@@ -38,6 +38,11 @@ fn finalizeRunParse(
 
     const pattern_info = try buildPatternInfo(allocator, state, buffers);
     errdefer if (pattern_info.owned_pattern) |pattern| allocator.free(pattern);
+    const literal_patterns = if (state.fixed_strings)
+        try allocator.dupe([]const u8, if (state.positional_pattern) |pattern| &.{pattern} else buffers.explicit_patterns.items)
+    else
+        null;
+    errdefer if (literal_patterns) |patterns| allocator.free(patterns);
 
     const owned_paths = try buffers.paths.toOwnedSlice(allocator);
     errdefer allocator.free(owned_paths);
@@ -57,6 +62,7 @@ fn finalizeRunParse(
     return .{ .run = .{
         .pattern = pattern_info.pattern,
         .owned_pattern = pattern_info.owned_pattern,
+        .literal_patterns = literal_patterns,
         .pattern_files = owned_pattern_files,
         .has_inline_pattern = state.positional_pattern != null or buffers.explicit_patterns.items.len != 0,
         .paths = owned_paths,

@@ -73,6 +73,7 @@ pub const TraversalOptions = struct {
 pub const MatchOptions = struct {
     pattern: []const u8,
     fixed_strings: bool,
+    literal_patterns: ?[]const []const u8 = null,
     line_regexp: bool = false,
     invert_match: bool,
     binary_mode: BinaryMode,
@@ -80,6 +81,20 @@ pub const MatchOptions = struct {
     encoding: search.io.InputEncoding,
     multiline: bool,
     multiline_dotall: bool,
+
+    pub fn initSearcher(self: MatchOptions, allocator: std.mem.Allocator) !search.grep.Searcher {
+        const options: search.grep.SearchOptions = .{
+            .case_mode = self.case_mode,
+            .fixed_strings = self.fixed_strings,
+            .line_regexp = self.line_regexp,
+            .multiline = self.multiline,
+            .multiline_dotall = self.multiline_dotall,
+        };
+        return if (self.literal_patterns) |patterns|
+            search.grep.Searcher.initLiteralPatterns(allocator, patterns, options)
+        else
+            search.grep.Searcher.init(allocator, self.pattern, options);
+    }
 };
 
 pub const ReportExecutionOptions = struct {
@@ -103,6 +118,7 @@ pub const ParseHints = struct {
 pub const CliOptions = struct {
     pattern: []const u8 = "",
     owned_pattern: ?[]u8 = null,
+    literal_patterns: ?[]const []const u8 = null,
     pattern_files: []const []const u8 = &.{},
     has_inline_pattern: bool = true,
     paths: []const []const u8,
@@ -179,6 +195,7 @@ pub const CliOptions = struct {
         return .{
             .pattern = self.pattern,
             .fixed_strings = self.fixed_strings,
+            .literal_patterns = self.literal_patterns,
             .line_regexp = self.line_regexp,
             .invert_match = self.invert_match,
             .binary_mode = self.binary_mode,
@@ -213,6 +230,7 @@ pub const CliOptions = struct {
 
     pub fn deinit(self: CliOptions, allocator: std.mem.Allocator) void {
         if (self.owned_pattern) |pattern| allocator.free(pattern);
+        if (self.literal_patterns) |patterns| allocator.free(patterns);
         allocator.free(self.pattern_files);
         allocator.free(self.paths);
         allocator.free(self.globs);

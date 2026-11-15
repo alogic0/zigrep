@@ -115,12 +115,14 @@ pub const ByteSearchPlan = union(enum) {
 pub const Searcher = struct {
     allocator: std.mem.Allocator,
     engine: regex.Vm.MatchEngine,
-    program: regex.Nfa.Program,
+    program: ?regex.Nfa.Program,
     byte_plan: ByteSearchPlan,
     literal_set: ?LiteralSet,
     capture_names: []const ?[]const u8,
     requires_context: bool,
     multiline: bool,
+    can_match_newline: bool,
+    literal_line_regexp: bool = false,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -130,6 +132,7 @@ pub const Searcher = struct {
         if (options.multiline_dotall and !options.multiline) {
             return error.InvalidMultilineOptions;
         }
+        if (options.fixed_strings) return initLiteralPatterns(allocator, &.{pattern}, options);
 
         var owned_compile_pattern: ?[]u8 = null;
         defer if (owned_compile_pattern) |owned| allocator.free(owned);
@@ -199,6 +202,7 @@ pub const Searcher = struct {
             .multiline = options.multiline,
             .engine = regex.Vm.MatchEngine.init(allocator),
             .program = program,
+            .can_match_newline = program.can_match_newline,
             .capture_names = capture_names,
             .requires_context = for (hir.nodes) |node| {
                 switch (node) {
@@ -211,11 +215,59 @@ pub const Searcher = struct {
         };
     }
 
+    /// Compile ordered fixed strings without materializing regex syntax trees.
+    /// Case folding retains the regex VM's Unicode semantics.
+    pub fn initLiteralPatterns(allocator: std.mem.Allocator, patterns: []const []const u8, options: SearchOptions) SearchError!Searcher {
+        if (options.multiline_dotall and !options.multiline) return error.InvalidMultilineOptions;
+        const fold_case = switch (options.case_mode) {
+            .sensitive => false,
+            .insensitive => true,
+            .smart => for (patterns) |pattern| {
+                if (patternHasUppercase(pattern)) break false;
+            } else true,
+        };
+        if (fold_case) {
+            var combined: std.ArrayList(u8) = .empty;
+            defer combined.deinit(allocator);
+            for (patterns, 0..) |pattern, index| {
+                if (index != 0) try combined.append(allocator, '|');
+                const escaped = try escapeRegexLiteralAlloc(allocator, pattern);
+                defer allocator.free(escaped);
+                try combined.appendSlice(allocator, "(?:");
+                try combined.appendSlice(allocator, escaped);
+                try combined.append(allocator, ')');
+            }
+            if (patterns.len == 0) try combined.appendSlice(allocator, "\\b\\B");
+            var regex_options = options;
+            regex_options.fixed_strings = false;
+            regex_options.case_mode = .insensitive;
+            return init(allocator, combined.items, regex_options);
+        }
+        var can_match_newline = false;
+        for (patterns) |pattern| {
+            if (!std.unicode.utf8ValidateSlice(pattern)) return error.InvalidUtf8;
+            if (std.mem.indexOfScalar(u8, pattern, '\n') != null) can_match_newline = true;
+        }
+        if (can_match_newline and !options.multiline) return error.MultilineRequired;
+        return .{
+            .allocator = allocator,
+            .engine = regex.Vm.MatchEngine.init(allocator),
+            .program = null,
+            .byte_plan = .none,
+            .literal_set = try LiteralSet.init(allocator, patterns),
+            .capture_names = &.{},
+            .requires_context = options.line_regexp,
+            .multiline = options.multiline,
+            .can_match_newline = can_match_newline,
+            .literal_line_regexp = options.line_regexp,
+        };
+    }
+
     pub fn deinit(self: *Searcher) void {
         if (self.literal_set) |*set| set.deinit(self.allocator);
         self.byte_plan.deinit(self.allocator);
         freeCaptureNames(self.allocator, self.capture_names);
-        self.program.deinit(self.allocator);
+        if (self.program) |program| program.deinit(self.allocator);
     }
 
     pub fn captureNames(self: *const Searcher) []const ?[]const u8 {
@@ -224,7 +276,7 @@ pub const Searcher = struct {
 
     pub fn reportFirstMatch(self: *Searcher, path: []const u8, haystack: []const u8) SearchError!?MatchReport {
         if (self.literal_set != null) return self.reportFirstByteMatch(path, haystack);
-        const found = self.engine.firstMatch(self.program, haystack) catch |err| switch (err) {
+        const found = self.engine.firstMatch(self.program.?, haystack) catch |err| switch (err) {
             error.InvalidUtf8 => try self.firstByteMatch(haystack),
             else => return err,
         };
@@ -341,9 +393,9 @@ pub const Searcher = struct {
     };
 
     pub fn firstByteMatch(self: *Searcher, haystack: []const u8) regex.Vm.MatchError!?regex.Vm.Match {
-        if (self.literal_set) |*set| return try self.literalMatch(set.find(haystack, 0) orelse return null);
+        if (self.literal_set != null) return try self.literalMatch(self.findLiteral(haystack, 0) orelse return null);
         if (self.byte_plan == .none or bytePlanNeedsGeneralVm(self.byte_plan)) {
-            return self.engine.firstMatchBytes(self.program, haystack);
+            return self.engine.firstMatchBytes(self.program.?, haystack);
         }
 
         const span = switch (self.byte_plan) {
@@ -352,7 +404,7 @@ pub const Searcher = struct {
             .alternation => |patterns| findByteAlternationSpan(patterns, haystack),
         } orelse return null;
 
-        const slots = try self.allocator.alloc(?usize, (self.program.capture_count + 1) * 2);
+        const slots = try self.allocator.alloc(?usize, (self.program.?.capture_count + 1) * 2);
         defer self.allocator.free(slots);
         @memset(slots, null);
 
@@ -366,7 +418,7 @@ pub const Searcher = struct {
         slots[0] = span.start;
         slots[1] = span.end;
 
-        const groups = try self.allocator.alloc(regex.Vm.Capture, self.program.capture_count);
+        const groups = try self.allocator.alloc(regex.Vm.Capture, self.program.?.capture_count);
         errdefer self.allocator.free(groups);
         for (groups, 0..) |*group, index| {
             group.* = .{
@@ -405,14 +457,14 @@ pub const Searcher = struct {
     fn firstMatchFrom(self: *Searcher, haystack: []const u8, offset: usize) SearchError!?FirstMatchResult {
         if (offset > haystack.len) return null;
 
-        if (self.literal_set) |*set| {
-            return .{ .match = try self.literalMatch(set.find(haystack, offset) orelse return null) };
+        if (self.literal_set != null) {
+            return .{ .match = try self.literalMatch(self.findLiteral(haystack, offset) orelse return null) };
         }
 
         // A complete, case-sensitive literal needs no VM transitions or UTF-8
         // classification. The already-proven byte plan excludes captures,
         // anchors, case folding and every non-literal operator here.
-        if (self.program.capture_count == 0 and self.byte_plan == .single) {
+        if (self.program.?.capture_count == 0 and self.byte_plan == .single) {
             const plan = self.byte_plan.single;
             if (plan.mode == .contains and plan.terms.len == 1) {
                 const term = plan.terms[0];
@@ -428,7 +480,7 @@ pub const Searcher = struct {
         // on every call. Offset-aware iteration avoids repeated suffix scans
         // and retains document context for anchors and word boundaries.
         var base: usize = 0;
-        const found = self.engine.firstMatchFrom(self.program, haystack, offset) catch |err| switch (err) {
+        const found = self.engine.firstMatchFrom(self.program.?, haystack, offset) catch |err| switch (err) {
             error.InvalidUtf8 => blk: {
                 base = offset;
                 break :blk try self.firstByteMatch(haystack[offset..]);
@@ -447,6 +499,11 @@ pub const Searcher = struct {
             .span = .{ .start = span.start, .end = span.end },
             .groups = try self.allocator.alloc(regex.Vm.Capture, 0),
         };
+    }
+
+    fn findLiteral(self: *const Searcher, haystack: []const u8, offset: usize) ?Span {
+        const set = &self.literal_set.?;
+        return if (self.literal_line_regexp) set.findWholeLines(haystack, offset) else set.find(haystack, offset);
     }
 };
 
@@ -537,6 +594,27 @@ test "whole-line option constrains literal alternatives and preserves capture nu
     try std.testing.expectEqual(@as(usize, 1), found.groups.len);
     try std.testing.expectEqual(found.span, found.groups[0]);
     try std.testing.expectEqualStrings("word", alternatives.captureNames()[0].?);
+}
+
+test "thousands of shared-prefix fixed patterns compile within a small allocation budget" {
+    const allocator = std.testing.allocator;
+    const patterns = try allocator.alloc([]const u8, 4096);
+    defer allocator.free(patterns);
+    var initialized: usize = 0;
+    defer for (patterns[0..initialized]) |pattern| allocator.free(pattern);
+    for (patterns, 0..) |*pattern, index| {
+        pattern.* = try std.fmt.allocPrint(allocator, "local-state/build/compiler/long-shared-prefix/long-shared-prefix/long-shared-prefix/long-shared-prefix/long-shared-prefix/{d:0>4}", .{index});
+        initialized += 1;
+    }
+    const storage = try allocator.alloc(u8, 2 * 1024 * 1024);
+    defer allocator.free(storage);
+    var bounded = std.heap.FixedBufferAllocator.init(storage);
+    var searcher = try Searcher.initLiteralPatterns(bounded.allocator(), patterns, .{});
+    defer searcher.deinit();
+    try std.testing.expect(searcher.program == null);
+    const match = (try searcher.firstByteMatch(patterns[patterns.len - 1])).?;
+    defer match.deinit(bounded.allocator());
+    try std.testing.expectEqual(Span{ .start = 0, .end = patterns[patterns.len - 1].len }, Span{ .start = match.span.start.?, .end = match.span.end.? });
 }
 
 test "whole-line option respects scoped flags Unicode folding and multiline matches" {
@@ -697,7 +775,7 @@ fn expectPlannerAndVmEquivalent(pattern: []const u8, haystack: []const u8) !void
     const planner_match = (try searcher.firstByteMatch(haystack)).?;
     defer planner_match.deinit(testing.allocator);
 
-    const vm_match = (try searcher.engine.firstMatchBytes(searcher.program, haystack)).?;
+    const vm_match = (try searcher.engine.firstMatchBytes(searcher.program.?, haystack)).?;
     defer vm_match.deinit(testing.allocator);
 
     try testing.expectEqual(planner_match.span, vm_match.span);

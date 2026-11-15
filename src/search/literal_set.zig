@@ -126,6 +126,38 @@ pub const LiteralSet = struct {
             end += 1;
         }
     }
+
+    pub fn findWholeLines(self: *const LiteralSet, haystack: []const u8, offset: usize) ?Span {
+        if (offset > haystack.len) return null;
+        var start = offset;
+        if (start != 0 and haystack[start - 1] != '\n') {
+            start = (std.mem.indexOfScalarPos(u8, haystack, start, '\n') orelse return null) + 1;
+        }
+        while (start <= haystack.len) {
+            var state: usize = 0;
+            var end = start;
+            var best: ?Span = null;
+            var priority: usize = std.math.maxInt(usize);
+            while (true) {
+                const node = self.nodes.items[state];
+                // Failure outputs can begin inside a line; only the terminal
+                // for this complete trie prefix can satisfy the start boundary.
+                if (node.output) |output| {
+                    if (output.len == end - start and (end == haystack.len or haystack[end] == '\n') and output.pattern < priority) {
+                        best = .{ .start = start, .end = end };
+                        priority = output.pattern;
+                    }
+                }
+                if (best != null and node.first_pattern >= priority) return best;
+                if (end == haystack.len) break;
+                state = self.child(state, haystack[end]) orelse break;
+                end += 1;
+            }
+            if (best != null) return best;
+            start = (std.mem.indexOfScalarPos(u8, haystack, start, '\n') orelse return null) + 1;
+        }
+        return null;
+    }
 };
 
 fn naiveFind(patterns: []const []const u8, haystack: []const u8, offset: usize) ?Span {
@@ -171,4 +203,17 @@ test "literal automaton construction releases partial allocations" {
     // of allocation sites between failure-injection runs.
     var no_resize = std.testing.FailingAllocator.init(std.testing.allocator, .{ .resize_fail_index = 0 });
     try std.testing.checkAllAllocationFailures(no_resize.allocator(), allocationCase, .{});
+}
+
+test "whole-line literal alternatives retain priorities and reject interior failure outputs" {
+    const allocator = std.testing.allocator;
+    var first = try LiteralSet.init(allocator, &.{ "foo", "foobar", "x\nb", "b", "" });
+    defer first.deinit(allocator);
+    try std.testing.expectEqual(Span{ .start = 2, .end = 8 }, first.findWholeLines("x\nfoobar\n", 0).?);
+    try std.testing.expectEqual(Span{ .start = 3, .end = 4 }, first.findWholeLines("ax\nb", 0).?);
+    try std.testing.expectEqual(Span{ .start = 5, .end = 5 }, first.findWholeLines("none\n", 1).?);
+    var multiline = try LiteralSet.init(allocator, &.{ "a\nb", "a" });
+    defer multiline.deinit(allocator);
+    try std.testing.expectEqual(Span{ .start = 0, .end = 3 }, multiline.findWholeLines("a\nb\n", 0).?);
+    try std.testing.expectEqual(@as(?Span, null), multiline.findWholeLines("a\nb\n", 1));
 }

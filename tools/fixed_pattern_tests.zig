@@ -70,3 +70,20 @@ test "fixed alternative JSON submatches preserve ordered byte spans" {
         }
     }
 }
+
+test "thousands of literal patterns retain parallel file selection and whole-line matching" {
+    var ctx = try t.Context.init();
+    defer ctx.deinit();
+    var patterns: std.Io.Writer.Allocating = .init(ctx.allocator());
+    for (0..4096) |index| try patterns.writer.print("shared/long/path/{d:0>4}/compiler[fast]+.o\n", .{index});
+    try ctx.write("patterns", patterns.written());
+    for (0..32) |index| {
+        const path = try std.fmt.allocPrint(ctx.allocator(), "tree/{d:0>2}.txt", .{index});
+        try ctx.write(path, if (index % 2 == 0) "shared/long/path/4095/compiler[fast]+.o\n" else "no product here\n");
+    }
+    const sequential = try ctx.cli(&.{ "--no-config", "-j1", "-Fl", "-f", "patterns", "tree" });
+    try t.expectClean(sequential, 0, null);
+    try std.testing.expectEqual(@as(usize, 16), std.mem.count(u8, sequential.stdout, "\n"));
+    try t.expectClean(try ctx.cli(&.{ "--no-config", "-j4", "-Fl", "-f", "patterns", "tree" }), 0, sequential.stdout);
+    try t.expectClean(try ctx.cliInput(&.{ "--no-config", "-Fxn", "-f", "patterns" }, "shared/long/path/4095/compiler[fast]+.o.older\nshared/long/path/4095/compiler[fast]+.o\n"), 0, "2:shared/long/path/4095/compiler[fast]+.o\n");
+}

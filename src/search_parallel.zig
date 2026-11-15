@@ -26,6 +26,10 @@ pub fn searchEntriesParallel(
     const worker_allocator = std.heap.smp_allocator;
     if (schedule.worker_count <= 1) return error.InvalidFlagValue;
     const matcher = options.matcher();
+    // Compiled programs and literal tries are immutable; the VM keeps all
+    // per-search state local and allocates it with the thread-safe allocator.
+    var compiled_searcher = try matcher.initSearcher(worker_allocator);
+    defer compiled_searcher.deinit();
     const reporting = options.reporting();
     const entry_options: search_entry_runner.EntrySearchOptions = .{
         .traversal = options.traversal(),
@@ -56,6 +60,7 @@ pub fn searchEntriesParallel(
         stderr: *std.Io.Writer,
         entries: []const zigrep.search.walk.Entry,
         matcher: command.MatchOptions,
+        searcher: *zigrep.search.grep.Searcher,
         reporting: command.ReportExecutionOptions,
         entry_options: search_entry_runner.EntrySearchOptions,
         schedule: zigrep.search.schedule.Plan,
@@ -75,18 +80,6 @@ pub fn searchEntriesParallel(
         }
 
         fn runWorker(self: *@This()) void {
-            var searcher = zigrep.search.grep.Searcher.init(std.heap.smp_allocator, self.matcher.pattern, .{
-                .case_mode = self.matcher.case_mode,
-                .fixed_strings = self.matcher.fixed_strings,
-                .line_regexp = self.matcher.line_regexp,
-                .multiline = self.matcher.multiline,
-                .multiline_dotall = self.matcher.multiline_dotall,
-            }) catch |err| {
-                self.setError(err);
-                return;
-            };
-            defer searcher.deinit();
-
             while (true) {
                 if (self.failed.load(.acquire)) return;
 
@@ -96,7 +89,7 @@ pub fn searchEntriesParallel(
                 const end = @min(start + self.schedule.chunk_size, self.entries.len);
                 for (start..end) |index| {
                     const entry = self.entries[index];
-                    self.processEntry(&searcher, index, entry) catch |err| {
+                    self.processEntry(self.searcher, index, entry) catch |err| {
                         self.setError(err);
                         return;
                     };
@@ -185,6 +178,7 @@ pub fn searchEntriesParallel(
         .stderr = stderr,
         .entries = entries,
         .matcher = matcher,
+        .searcher = &compiled_searcher,
         .reporting = reporting,
         .entry_options = entry_options,
         .schedule = schedule,

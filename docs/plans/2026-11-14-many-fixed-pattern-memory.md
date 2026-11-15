@@ -1,7 +1,7 @@
 # Excessive compilation memory for many fixed patterns
 
-Status: reproduced; implementation in progress. Installation waits for the
-storage-cleanup owner to release the installed binary.
+Status: fixed and qualified in 0.3.23. Installation waits for the storage-cleanup
+owner to release the installed binary.
 
 The storage audit invoked installed zigrep 0.3.22 from the sibling z_llvm
 checkout with 69,267 literal paths (9,487,723 bytes):
@@ -54,3 +54,73 @@ Acceptance:
 The original pattern list remains outside Git at
 `../z_llvm/local-state/storage-cleanup/resolve-all-20261114/all-products/compiled-paths.txt`.
 Do not commit its private contents or modify z_llvm artifacts.
+
+## Implementation
+
+Fixed strings remain literal slices through pattern-file resolution. The
+searcher constructs the existing sparse literal trie directly, without first
+building regex parser/HIR/NFA or byte-plan copies. `Searcher.initLiteralPatterns`
+exposes this path to library users; single-pattern `.fixed_strings = true`
+uses it too. Whole-line matching checks complete trie prefixes and preserves
+the order of alternatives, including multiline alternatives when enabled.
+
+Case-folded searches keep the Unicode regex implementation. Their large-pattern
+compilation can still be costly; this qualification measures case-sensitive
+fixed strings. Parallel workers now share one immutable compiled matcher per
+entry batch for both literal and regex searches, using the thread-safe allocator
+for each match's temporary state.
+
+## Qualification
+
+All 480 tests pass in Debug and ReleaseFast, including a deterministic test
+compiling 4,096 long shared-prefix literals within a 2 MiB fixed-buffer
+allocation budget. Native process coverage checks 4,096-pattern file selection
+with one and four workers and rejects suffixed paths under `-Fx`. Existing
+tests cover duplicates, ordered overlaps, replacements, empty patterns, raw
+haystack bytes, Unicode folding, stdin, context/count modes and multiline data.
+
+The ReleaseFast candidate passes 39 stdout/exit comparisons with ripgrep 15.2.0,
+including both smart-case directions and pattern input from stdin. Default
+control-byte escaping and multiline line-prefix conventions remain unchanged;
+comparison cases use counts or unprefixed output where those formats differ.
+
+The bounded single-worker, tiny-input measurements now show:
+
+| Literal patterns | Peak RSS (KiB) | Elapsed (s) | Exit |
+| ---: | ---: | ---: | ---: |
+| 128 | 1,988 | 0.00 | 1 |
+| 512 | 2,576 | 0.00 | 1 |
+| 2,048 | 4,192 | 0.00 | 1 |
+| 8,192 | 11,328 | 0.01 | 1 |
+| 16,384 | 28,920 | 0.03 | 1 |
+| 69,267 | 106,612 | 0.11 | 1 |
+
+The original query, with its default worker count and all four source roots,
+completes in 0.53 s at 119,740 KiB peak RSS. Ripgrep completes in 0.53 s at
+99,724 KiB. Both return 0 and select the same 54 files after sorting their
+path-only output. These two read-only comparisons ran concurrently under
+individual 768 MiB virtual-memory and 20-second limits. A one-worker candidate
+run also selects the same files, in 0.78 s at 111,884 KiB. These are local
+measurements, not timing thresholds in the test suite.
+
+The original pattern file's SHA-256 is unchanged:
+`24f403c476184945eb966b9249212d57fb4d67d03b23ed8b0c858c74c6ad2c12`.
+No z_llvm files or installed binaries were modified.
+
+Build commands use only task-owned caches:
+
+```sh
+export ZIG_GLOBAL_CACHE_DIR="$PWD/local-state/many-fixed-20261114/global-cache"
+zig build check --cache-dir local-state/many-fixed-20261114/local-cache --summary all
+zig build check --release=fast --cache-dir local-state/many-fixed-20261114/local-cache --summary all
+zig build --release=fast --cache-dir local-state/many-fixed-20261114/local-cache --summary all
+```
+
+The qualified executable is preserved separately as
+`local-state/many-fixed-20261114/zigrep-0.3.23`, SHA-256
+`8602103292a9f1c9a7146716b5650b509a3f9c6bfbea171aa406d298f824dbb4`.
+The installed executable remains 0.3.22, SHA-256
+`a3407754da81fc6ae7302c060966d787741141c35b2350c794ff6a28654e6992`.
+Build logs, comparisons, hashes and workload outputs are retained beside the
+candidate, outside Git. Installation and its original-workload rerun remain
+pending explicit coordination with the cleanup owner.

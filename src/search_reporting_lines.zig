@@ -229,7 +229,7 @@ pub fn writeFileLines(
 ) !ReportSummary {
     if (try zigrep.search.io.decodeToUtf8Alloc(allocator, bytes, encoding)) |decoded| {
         defer allocator.free(decoded);
-        if (searcher.program.can_match_newline) {
+        if (searcher.can_match_newline) {
             if (invert_match or max_count != null) return error.InvalidFlagCombination;
             if (output.only_matching) {
                 if (context_before != 0 or context_after != 0 or output_format == .json) return error.InvalidFlagCombination;
@@ -274,7 +274,7 @@ pub fn writeFileLines(
         return writeFileReports(allocator, writer, searcher, path, decoded, .utf8, output, output_format, max_count, display_mode);
     }
 
-    if (searcher.program.can_match_newline) {
+    if (searcher.can_match_newline) {
         if (invert_match or max_count != null) return error.InvalidFlagCombination;
         if (output.only_matching) {
             if (context_before != 0 or context_after != 0 or output_format == .json) return error.InvalidFlagCombination;

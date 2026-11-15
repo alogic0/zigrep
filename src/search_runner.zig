@@ -178,13 +178,7 @@ fn searchStdin(io: std.Io, allocator: std.mem.Allocator, stdout: *std.Io.Writer,
     }
     if (matcher.multiline_dotall and !matcher.multiline) return error.InvalidFlagCombination;
 
-    var searcher = try zigrep.search.grep.Searcher.init(allocator, matcher.pattern, .{
-        .case_mode = matcher.case_mode,
-        .fixed_strings = matcher.fixed_strings,
-        .line_regexp = matcher.line_regexp,
-        .multiline = matcher.multiline,
-        .multiline_dotall = matcher.multiline_dotall,
-    });
+    var searcher = try matcher.initSearcher(allocator);
     defer searcher.deinit();
 
     const search_bytes = try search_execution.prepareSearchBytes(io, allocator, stdin_label, stdin_bytes, traversal);
@@ -273,13 +267,7 @@ pub fn searchEntriesSequential(
         .matcher = matcher,
         .reporting = reporting,
     };
-    var searcher = try zigrep.search.grep.Searcher.init(allocator, matcher.pattern, .{
-        .case_mode = matcher.case_mode,
-        .fixed_strings = matcher.fixed_strings,
-        .line_regexp = matcher.line_regexp,
-        .multiline = matcher.multiline,
-        .multiline_dotall = matcher.multiline_dotall,
-    });
+    var searcher = try matcher.initSearcher(allocator);
     defer searcher.deinit();
 
     var result: SearchResult = .{ .matched = false };

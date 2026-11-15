@@ -42,7 +42,7 @@ pub fn writeFileCount(
     output_format: OutputFormat,
     max_count: ?usize,
 ) !ReportSummary {
-    if (max_count != null and searcher.program.can_match_newline) return error.InvalidFlagCombination;
+    if (max_count != null and searcher.can_match_newline) return error.InvalidFlagCombination;
 
     const IterationStop = error{MaxCountReached};
 
@@ -77,7 +77,7 @@ pub fn writeFileCount(
 
     if (try zigrep.search.io.decodeToUtf8Alloc(allocator, bytes, encoding)) |decoded| {
         defer allocator.free(decoded);
-        if (searcher.program.can_match_newline) {
+        if (searcher.can_match_newline) {
             return search_reporting_multiline.writeFileCountMultiline(allocator, writer, searcher, path, decoded, output_format);
         }
         _ = searcher.forEachLineReport(path, decoded, &counter, Counter.emit) catch |err| switch (err) {
@@ -85,7 +85,7 @@ pub fn writeFileCount(
             else => return err,
         };
     } else {
-        if (searcher.program.can_match_newline) {
+        if (searcher.can_match_newline) {
             return search_reporting_multiline.writeFileCountMultiline(allocator, writer, searcher, path, bytes, output_format);
         }
         _ = searcher.forEachLineReport(path, bytes, &counter, Counter.emit) catch |err| switch (err) {

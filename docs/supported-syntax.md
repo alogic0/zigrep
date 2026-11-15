@@ -293,6 +293,9 @@ Code-search note:
 - repeated `-e` flags are allowed and currently compose as one OR-style search
 - repeated `-e` also composes with `-F`; each explicit fixed string is escaped independently before search
 - `-f` combines with `-e` and `-F`; CRLF and an unterminated final pattern are accepted
+- case-sensitive `-F` pattern sets compile directly into a shared literal trie,
+  avoiding regex expansion and one compiled copy per parallel worker;
+  case-folded searches retain the Unicode regex implementation
 - an empty pattern file matches nothing, while a blank pattern line matches
   every input line (only empty lines with `-x`)
 - `^` and `$` refer to line boundaries by default; scoped `(?-m:...)` keeps absolute-anchor semantics
