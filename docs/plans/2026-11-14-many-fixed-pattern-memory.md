@@ -124,3 +124,17 @@ The installed executable remains 0.3.22, SHA-256
 Build logs, comparisons, hashes and workload outputs are retained beside the
 candidate, outside Git. Installation and its original-workload rerun remain
 pending explicit coordination with the cleanup owner.
+
+Implementation commit: `23b77c1bbd618b700ed7ba8dd4056fe786d39765`.
+
+## Completed temporary-state retirement
+
+The task's private global/local build caches and generated fixtures were
+retired after qualification. Hashed `zig-file-audit` inventories verified both
+states and found no file hardlinks in the task root. Allocated bytes fell from
+487,837,696 to 13,758,464: **474,079,232 allocated bytes reclaimed**.
+
+The retained state includes the baseline 0.3.22 and qualified 0.3.23 executables
+for installation coordination, source and concise qualification records.
+Preexisting local state and the installed binary remain unchanged. The local
+accounting record is `local-state/many-fixed-retirement-20261114/record.json`.
