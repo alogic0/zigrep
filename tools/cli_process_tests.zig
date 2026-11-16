@@ -3,6 +3,7 @@ const t = @import("test_context.zig");
 const testing = std.testing;
 
 test {
+    _ = @import("word_boundary_scaling_tests.zig");
     _ = @import("rg_compat_tests.zig");
     _ = @import("stdin_tests.zig");
     _ = @import("class_punctuation_tests.zig");

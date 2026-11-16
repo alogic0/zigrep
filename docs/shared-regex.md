@@ -41,3 +41,19 @@ The comparison also records existing misses for `^[a-z]+$` against a line inside
 a multi-line file, `^two$` on CRLF input and `^$` on an empty line. Those misses
 occur in both binaries and remain separate CLI line-admission/anchor work; this
 adoption does not claim to repair all search semantics.
+
+## Word-boundary scaling in 0.3.24
+
+The current pin is zig-regex 0.2.3, provider revision
+`9d9671fc497190b1097a3f7cc8937aa6bf8fc6f8`. Its VM reads bounded local UTF-8
+context for word and start-half-boundary assertions instead of rescanning each
+prefix. Exhaustive short-byte and mixed malformed/valid UTF-8 comparisons
+preserve prior classification, byte offsets and captures.
+
+Provider source and extracted archive each pass 120 tests, native example and
+actual Wasm execution in Debug and ReleaseSafe. Independent pinned-archive
+callers pass 2/2 tests in each mode. The CLI additionally covers growing misses,
+late matching lines, captures and malformed-byte boundaries in its own native
+suite. Archive identity is recorded in [vendor/README.md](../vendor/README.md);
+consumer timing and installed-workload receipts belong to the
+[scaling investigation](plans/2026-11-16-word-boundary-scaling.md).

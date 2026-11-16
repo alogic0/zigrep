@@ -1,17 +1,20 @@
 # Shared regex source
 
-`zig-regex-0.2.2.tar.gz` is the unmodified source distribution from the
+`zig-regex-0.2.3.tar.gz` is the unmodified source distribution from the
 independent `zig-regex` repository, commit
-`f7e8d58bbe79e4eed61a83df2a55b4d23d2add59`. Its manifest exports the `regex`
+`9d9671fc497190b1097a3f7cc8937aa6bf8fc6f8`. Its manifest exports the `regex`
 module and requires Zig 0.17.0.
 
-- Archive SHA-256: `8d96a48a32c4c56ff33099def969ca49f802fa82b3d126c8f0adc5dbe739d818`
-- Zig package hash: `regex-0.2.2-ez7ct0FSDwCNvWaj580YaE_LZSx_13tNGbN1D5yrGCyz`
+- Archive SHA-256: `5cd0267e5ef662a9624b8f9a04fe1052e1c25324155c8273e4f117fc148324b8`
+- Zig package hash: `regex-0.2.3-ez7ct3FpDwBHIOqsEUU74_G67V8_BdmsypSHTvOxpTVv`
 
 The archive includes its MIT license, Unicode license, provenance, design notes,
 tests and distribution instructions. Matching fixes belong in that repository;
 update the archive, hash and this receipt together after provider and CLI checks.
-This release fixes literal punctuation and leading closing brackets in classes.
+This release replaces repeated word-boundary prefix scans with bounded local
+UTF-8 context lookup, preserving Unicode, ASCII-only and malformed-byte
+classification, byte offsets and captures. Literal punctuation fixes from
+0.2.2 remain included.
 The `file:` URL is relative to this package and works without a public remote.
 Use an archive filesystem path for a direct `zig fetch` command; the relative
 `file:` URL is resolved by the consumer build. The source distribution and
