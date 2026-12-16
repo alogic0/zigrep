@@ -16,7 +16,7 @@ If you want to embed regex compilation and matching in your own Zig code, use
 
 ## Importing `zigrep` With `build.zig.zon`
 
-The project targets Zig 0.17.0. Add `zigrep` in `build.zig.zon`, then import its
+The project targets Zig 0.17.1. Add `zigrep` in `build.zig.zon`, then import its
 exported module from `build.zig`. This also wires the shared regex dependency
 and build options; importing `src/root.zig` alone is insufficient.
 
@@ -78,7 +78,7 @@ Practical note:
 
 ## Importing `zigrep` From The Git Repository
 
-With Zig 0.17.0, the simplest way to add the GitHub repository as a dependency
+With Zig 0.17.1, the simplest way to add the GitHub repository as a dependency
 is to let `zig fetch` update `build.zig.zon` for you:
 
 ```bash

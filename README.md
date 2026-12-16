@@ -5,7 +5,7 @@ engine and a small ripgrep-style CLI.
 
 ## Requirements
 
-- Zig 0.17.0, pinned in `.zigversion` and required by `build.zig.zon`.
+- Zig 0.17.1, pinned in `.zigversion` and required by `build.zig.zon`.
 
 ## Build
 

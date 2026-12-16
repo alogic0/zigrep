@@ -5,10 +5,10 @@ The parser, HIR, NFA, VM, DFA and Unicode tables now come from the pinned
 byte-search planning, case-mode selection, replacement and output policy.
 `zigrep.regex` re-exports the dependency for existing embedding callers.
 
-The initial shared-core adoption kept the CLI on Zig 0.15.2. The CLI now
-requires Zig 0.17.0 and uses its explicit `std.Io` filesystem, process and
-concurrency APIs. The pinned pure core was already qualified on both compiler
-versions. Build profiles apply to both the library and CLI modules. The existing `simd_prefilter`
+The initial shared-core adoption kept the CLI on Zig 0.15.2. The pure core was
+qualified on Zig 0.15.2 and 0.17.0. The CLI now requires Zig 0.17.1 and uses its
+explicit `std.Io` filesystem, process and concurrency APIs. Build profiles apply
+to both the library and CLI modules. The existing `simd_prefilter`
 build option is forwarded as a per-compilation library option.
 
 The shared core includes subsequent matching and allocation-ownership fixes.

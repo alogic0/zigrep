@@ -1,7 +1,7 @@
 # Zig 0.15.2 Stdlib Reference From This Project
 
 > Historical reference: these examples describe the pre-upgrade Zig 0.15.2
-> code. The project now requires Zig 0.17.0; see [library usage](library-usage.md)
+> code. The project now requires Zig 0.17.1. See [library usage](library-usage.md)
 > and the current source for the explicit `std.Io` APIs.
 
 This document collects examples of using Zig 0.15.2 standard library APIs in

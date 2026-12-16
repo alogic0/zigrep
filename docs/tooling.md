@@ -1,6 +1,6 @@
 # Native development tools
 
-All commands run from the repository root with Zig 0.17.0. The providers are
+All commands run from the repository root with Zig 0.17.1. The providers are
 checked in under `tools/vendor`, with licenses, commit provenance, and a
 SHA-256 ledger. Builds do not read another checkout. These are development-only
 dependencies; they are not imported by the `zigrep` runtime library.
